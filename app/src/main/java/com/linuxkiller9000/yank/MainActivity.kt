@@ -282,6 +282,12 @@ class MainActivity : AppCompatActivity() {
 
     /** Ask the site what it can give, show the choices, queue the one that was picked. */
     private fun resolveThenQueue(link: String) {
+        // Sites with one sensible answer skip the sheet entirely: the question
+        // would only be a delay between the tap and the download.
+        if (SiteProfiles.forUrl(link)?.singleChoice == true) {
+            queueDirect(link)
+            return
+        }
         // No modal here: reading a link is a background step, so the row says so
         // and the rest of the screen stays usable.
         readRow.visibility = View.VISIBLE

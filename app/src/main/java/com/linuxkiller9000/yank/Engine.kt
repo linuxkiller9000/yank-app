@@ -55,7 +55,19 @@ object Engine {
     fun snapshot(): List<Item> = synchronized(lock) { items.toList() }
 
     /** Ask the site what it has, once, before anything is queued. */
+    private val probeCache = HashMap<String, Pair<Long, List<Choice>>>()
+
     fun probe(url: String): List<Choice> {
+        synchronized(lock) {
+            val hit = probeCache[url]
+            if (hit != null && System.currentTimeMillis() - hit.first < 15 * 60 * 1000L) return hit.second
+        }
+        val fresh = probeUncached(url)
+        synchronized(lock) { probeCache[url] = System.currentTimeMillis() to fresh }
+        return fresh
+    }
+
+    private fun probeUncached(url: String): List<Choice> {
         val request = YoutubeDLRequest(url)
         request.addOption("-J")
         request.addOption("--no-playlist")
@@ -162,7 +174,7 @@ object Engine {
                         Item(
                             id = nextId++,
                             url = url,
-                            mode = mode,
+                            mode = if (SiteProfiles.isAudioOnly(url)) Mode.AUDIO else mode,
                             title = Links.serviceLabel(url) + " link",
                             detail = "Queued"
                         )
@@ -316,6 +328,9 @@ object Engine {
         val processId = "yank-${item.id}"
         activeProcess = processId
         val request = YoutubeDLRequest(target)
+        val profile = SiteProfiles.forUrl(item.url)
+        profile?.userAgent?.let { request.addOption("--user-agent", it) }
+        profile?.referer?.let { request.addOption("--referer", it) }
         if (item.mode == Mode.VIDEO) {
             val ffmpeg = ffmpegBinary(context)
             val single = item.formatSelector?.takeIf { it.isNotBlank() }
@@ -330,11 +345,12 @@ object Engine {
                     it.detail = "ffmpeg is missing on this phone, so this is a single-stream video"
                 }
             } else {
-                request.addOption("-f", single)
+                request.addOption("-f", profile?.videoSelector ?: single)
                 request.addOption("--merge-output-format", "mp4/mkv")
             }
         } else {
             request.addOption("-x")
+            request.addOption("-f", profile?.audioSelector ?: "bestaudio/best")
             request.addOption("--audio-format", prefs.audioFormat)
             request.addOption(
                 "--audio-quality",

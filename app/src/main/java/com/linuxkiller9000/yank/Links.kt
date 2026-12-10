@@ -31,11 +31,10 @@ object Links {
     }
 
     /** The label shown on a queued row: which service a link belongs to. */
-    fun serviceLabel(url: String): String = when {
-        isYouTube(url) -> "YouTube"
-        isSpotify(url) -> "Spotify"
-        host(url).isNotEmpty() -> host(url)
-        else -> "Link"
+    fun serviceLabel(url: String): String {
+        val known = SiteProfiles.forUrl(url)?.name
+        if (known != null) return known
+        return host(url).ifEmpty { "Link" }
     }
 
     /**
