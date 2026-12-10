@@ -13,6 +13,7 @@ class QueueAdapter : RecyclerView.Adapter<QueueAdapter.Holder>() {
     private var items: List<Engine.Item> = emptyList()
 
     var onClick: ((Engine.Item) -> Unit)? = null
+    var onFix: ((Engine.Item) -> Unit)? = null
 
     fun submit(list: List<Engine.Item>) {
         items = list
@@ -24,6 +25,7 @@ class QueueAdapter : RecyclerView.Adapter<QueueAdapter.Holder>() {
         val title: TextView = view.findViewById(R.id.item_title)
         val detail: TextView = view.findViewById(R.id.item_detail)
         val badge: TextView = view.findViewById(R.id.item_badge)
+        val action: TextView = view.findViewById(R.id.item_action)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
@@ -62,5 +64,14 @@ class QueueAdapter : RecyclerView.Adapter<QueueAdapter.Holder>() {
                 holder.badge.setTextColor(ContextCompat.getColor(context, R.color.warning))
             }
         }
+        val label = when (item.fix) {
+            Sites.Fix.SIGN_IN -> "Sign in"
+            Sites.Fix.UPDATE_ENGINE -> "Update engine"
+            Sites.Fix.RETRY -> "Retry"
+            Sites.Fix.NONE -> ""
+        }
+        holder.action.text = label
+        holder.action.visibility = if (label.isEmpty()) View.GONE else View.VISIBLE
+        holder.action.setOnClickListener { onFix?.invoke(item) }
     }
 }

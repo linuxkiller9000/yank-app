@@ -93,6 +93,12 @@ object Sites {
             text.contains("login required") || text.contains("log in") || text.contains("sign in") ||
                 text.contains("cookies") || text.contains("authentication") || text.contains("rate-limit") ->
                 "This site needs you signed in. Preferences, Sign in to a site, then try the link again."
+            text.contains("go+") || text.contains("premium") || text.contains("subscription") ->
+                "That track needs a paid subscription on the site."
+            text.contains("geo") || text.contains("region") || text.contains("country") ->
+                "The site does not offer that item in your region."
+            text.contains("404") || text.contains("not found") ->
+                "The site says that item does not exist."
             text.contains("unsupported url") || text.contains("no suitable extractor") ->
                 "Yank does not support that site yet."
             text.contains("video unavailable") || text.contains("not available") ||
@@ -101,6 +107,26 @@ object Sites {
             text.contains("no video formats found") ->
                 "That page has no downloadable media."
             else -> raw.take(140)
+        }
+    }
+
+    /** What a failure lets the person do next, instead of only reading prose. */
+    enum class Fix { NONE, SIGN_IN, UPDATE_ENGINE, RETRY }
+
+    fun fixFor(raw: String): Fix {
+        val text = raw.lowercase()
+        return when {
+            text.contains("sign in to confirm") || text.contains("not a bot") ||
+                text.contains("login required") || text.contains("log in") ||
+                text.contains("use --cookies") || text.contains("authentication") ||
+                text.contains("age-restricted") || text.contains("rate-limit") ||
+                text.contains("private") || text.contains("members only") -> Fix.SIGN_IN
+            text.contains("nsig extraction failed") || text.contains("only images are available") ||
+                text.contains("signature extraction") || text.contains("unable to extract") ||
+                text.contains("some formats may be missing") -> Fix.UPDATE_ENGINE
+            text.contains("http error 429") || text.contains("too many requests") -> Fix.RETRY
+            text.contains("connection") || text.contains("timed out") || text.contains("network") -> Fix.RETRY
+            else -> Fix.NONE
         }
     }
 }

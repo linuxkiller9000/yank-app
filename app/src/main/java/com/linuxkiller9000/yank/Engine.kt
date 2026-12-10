@@ -5,6 +5,8 @@ import android.os.Handler
 import android.os.Looper
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import com.yausername.youtubedl_android.YoutubeDLResponse
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -27,7 +29,8 @@ object Engine {
         var progress: Int = 0,
         var detail: String = "Queued",
         var log: String = "",
-        var formatSelector: String? = null
+        var formatSelector: String? = null,
+        var fix: Sites.Fix = Sites.Fix.NONE
     )
 
     private val lock = Any()
@@ -316,10 +319,14 @@ object Engine {
                 update(item) {
                     it.status = Status.FAILED
                     it.detail = "Could not read that Spotify link"
+                    it.fix = Sites.Fix.NONE
                 }
                 return
             }
-            target = "ytsearch1:$query"
+            // Search a handful and pick the closest title: the first result is
+            // often a cover, a live version or a sped-up edit.
+            update(item) { it.detail = "Finding the right match on YouTube…" }
+            target = bestMatch(query) ?: "ytsearch1:$query"
         }
 
         tmp.listFiles()?.forEach { stale ->
@@ -368,15 +375,38 @@ object Engine {
         request.addOption("--print", "before_dl:__YANK_TITLE__%(title)s")
 
         update(item) { it.detail = "Reading the link…" }
-        val response = try {
-            YoutubeDL.getInstance().execute(request, processId) { progress, _, line ->
-                onLine(item, line, progress)
-            }
-        } finally {
-            activeProcess = null
-        }
+        var response = runRequest(request, processId, item)
+        var output = (response.out ?: "") + "\n" + item.log
 
-        val output = (response.out ?: "") + "\n" + item.log
+        // One automatic second chance where a retry genuinely helps: the site
+        // rate-limited us, or the quality we asked for is not there.
+        if (response.exitCode != 0) {
+            val reason = output.lowercase()
+            val rateLimited = reason.contains("429") || reason.contains("too many requests")
+            val formatGone = reason.contains("requested format is not available") ||
+                reason.contains("no video formats found")
+            if (rateLimited) {
+                update(item) { it.detail = "The site is rate limiting. Waiting 4 seconds, then trying once more." }
+                Thread.sleep(4000)
+                item.log = ""
+                response = runRequest(request, processId, item)
+                output = (response.out ?: "") + "\n" + item.log
+            } else if (formatGone && item.mode == Mode.VIDEO) {
+                update(item) { it.detail = "That quality is gone. Trying the best one left." }
+                val relaxed = YoutubeDLRequest(target)
+                relaxed.addOption("-f", "bv*+ba/b")
+                relaxed.addOption("--merge-output-format", "mp4/mkv")
+                relaxed.addOption("--no-playlist")
+                prefs.cookiesPath.takeIf { it.isNotBlank() && File(it).isFile }
+                    ?.let { relaxed.addOption("--cookies", it) }
+                relaxed.addOption("--newline")
+                relaxed.addOption("-P", tmp.absolutePath)
+                relaxed.addOption("-o", "%(title)s.%(ext)s")
+                item.log = ""
+                response = runRequest(relaxed, processId, item)
+                output = (response.out ?: "") + "\n" + item.log
+            }
+        }
         if (output.contains("has already been downloaded", ignoreCase = true)) {
             update(item) {
                 it.status = Status.SAVED
@@ -387,9 +417,11 @@ object Engine {
         }
 
         if (response.exitCode != 0) {
+            val raw = response.out ?: item.log
             update(item) {
                 it.status = Status.FAILED
-                it.detail = failureDetail(response.out, response.exitCode)
+                it.detail = failureDetail(raw, response.exitCode)
+                it.fix = Sites.fixFor(raw)
             }
             return
         }
@@ -483,6 +515,80 @@ object Engine {
         // H.264 first: AV1 and VP9 inside MP4 are what phones play as a still frame
         // with audio. Only fall back to them when the site has nothing H.264.
         return "bv*$height[vcodec^=avc1]+ba[ext=m4a]/b$height[vcodec^=avc1]/bv*$height[vcodec^=avc1]+ba/b$height"
+    }
+
+    private fun runRequest(request: YoutubeDLRequest, processId: String, item: Item): YoutubeDLResponse {
+        return try {
+            YoutubeDL.getInstance().execute(request, processId) { progress, _, line ->
+                onLine(item, line, progress)
+            }
+        } finally {
+            activeProcess = null
+        }
+    }
+
+    /**
+     * Ask YouTube for a few candidates and keep the one whose title looks most
+     * like what was asked for. Official uploads win, and obvious re-uploads lose.
+     */
+    private fun bestMatch(query: String): String? {
+        val request = YoutubeDLRequest("ytsearch5:$query")
+        request.addOption("--flat-playlist")
+        request.addOption("--no-warnings")
+        request.addOption("-J")
+        val response = runCatching {
+            YoutubeDL.getInstance().execute(request, "yank-match-${System.nanoTime()}")
+        }.getOrNull() ?: return null
+        if (response.exitCode != 0) return null
+        val entries = runCatching {
+            JSONObject(response.out ?: return null).optJSONArray("entries")
+        }.getOrNull() ?: return null
+        var best: String? = null
+        var bestScore = 0.0
+        for (i in 0 until entries.length()) {
+            val entry = entries.optJSONObject(i) ?: continue
+            val title = entry.optString("title")
+            val id = entry.optString("id")
+            val url = entry.optString("url").ifBlank {
+                if (id.isNotBlank()) "https://www.youtube.com/watch?v=$id" else ""
+            }
+            if (url.isBlank() || title.isBlank()) continue
+            val score = titleScore(query, title) + channelBonus(title) - junkPenalty(title, query)
+            if (score > bestScore) {
+                bestScore = score
+                best = url
+            }
+        }
+        return best?.takeIf { bestScore > 0.2 }
+    }
+
+    private fun words(text: String): Set<String> =
+        text.lowercase()
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .split(" ")
+            .filter { it.length > 2 && it !in stopWords }
+            .toSet()
+
+    private val stopWords = setOf("the", "and", "official", "video", "audio", "lyrics", "lyric", "hd", "hq")
+
+    private fun titleScore(query: String, title: String): Double {
+        val a = words(query)
+        val b = words(title)
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        val overlap = a.count { it in b }.toDouble()
+        return overlap / a.size
+    }
+
+    private fun channelBonus(title: String): Double = when {
+        title.contains("topic", ignoreCase = true) -> 0.25
+        title.contains("vevo", ignoreCase = true) -> 0.2
+        else -> 0.0
+    }
+
+    private fun junkPenalty(title: String, query: String): Double {
+        val bad = listOf("cover", "remix", "slowed", "reverb", "8d", "sped up", "nightcore", "instrumental", "karaoke")
+        val asked = bad.filter { query.contains(it, ignoreCase = true) }
+        return bad.count { title.contains(it, ignoreCase = true) && it !in asked } * 0.2
     }
 
     private fun newestFile(dir: File): File? = dir.listFiles()

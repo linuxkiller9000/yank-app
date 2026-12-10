@@ -48,6 +48,22 @@
     </LinearLayout>
 
     <TextView
+        android:id="@+id/item_action"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_button_ghost"
+        android:paddingStart="11dp"
+        android:paddingEnd="11dp"
+        android:paddingTop="7dp"
+        android:paddingBottom="7dp"
+        android:text="Sign in"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:textColor="@color/accent"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/item_badge"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

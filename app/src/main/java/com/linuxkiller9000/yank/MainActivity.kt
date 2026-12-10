@@ -146,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         queueList.layoutManager = LinearLayoutManager(this)
         queueList.adapter = queueAdapter
         queueAdapter.onClick = { item -> showItemDetails(item) }
+        queueAdapter.onFix = { item -> fixItem(item) }
 
         val historyList: RecyclerView = findViewById(R.id.history_list)
         historyList.layoutManager = LinearLayoutManager(this)
@@ -332,6 +333,34 @@ class MainActivity : AppCompatActivity() {
         ensureNotificationPermission()
         DownloadService.start(this)
         refresh()
+    }
+
+    /** The row's own next step: sign in, update the engine, or simply try again. */
+    private fun fixItem(item: Engine.Item) {
+        when (item.fix) {
+            Sites.Fix.SIGN_IN -> {
+                val entry = Sites.forUrl(item.url)
+                val hosts = entry?.hosts ?: listOf(Links.host(item.url)).filter { it.isNotEmpty() }
+                val intent = Intent(this, LoginActivity::class.java)
+                    .putExtra(LoginActivity.EXTRA_SITE, entry?.name ?: SiteProfiles.nameFor(item.url))
+                    .putExtra(LoginActivity.EXTRA_URL, "https://${hosts.firstOrNull() ?: "example.com"}/")
+                    .putStringArrayListExtra(LoginActivity.EXTRA_HOSTS, ArrayList(hosts))
+                siteLogin.launch(intent)
+            }
+            Sites.Fix.UPDATE_ENGINE -> {
+                EngineUpdater.run(this, prefs)
+                toast("Updating the download engine. The row will say which version it moved to.")
+            }
+            Sites.Fix.RETRY -> {
+                item.status = Engine.Status.QUEUED
+                item.fix = Sites.Fix.NONE
+                item.progress = 0
+                item.detail = "Queued again"
+                if (YankApp.ready) DownloadService.start(this)
+                refresh()
+            }
+            Sites.Fix.NONE -> showItemDetails(item)
+        }
     }
 
     private fun retryFailed() {
