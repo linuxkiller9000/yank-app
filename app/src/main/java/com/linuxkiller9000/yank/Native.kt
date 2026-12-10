@@ -31,15 +31,23 @@ object Native {
     var lastPath: String = ""
 
     fun options(url: String, audioOnly: Boolean): List<Option> {
-        val target = resolveTarget(url) ?: throw NotAvailable("Could not work out which track that Spotify link is.")
-        return Sources.options(Sources.info(target), audioOnly)
+        return Sources.options(Sources.info(resolveTarget(url).url), audioOnly)
     }
 
-    /** Spotify is a catalogue, not a file host: find the same track on YouTube. */
-    private fun resolveTarget(url: String): String? {
-        if (!Links.isSpotify(url)) return url
-        val query = Links.spotifySearchQuery(url) ?: return null
-        return Sources.bestMatch(query)
+    /** Where a link actually resolves to, and what it matched if it was Spotify. */
+    private class Target(val url: String, val match: Sources.TrackMatch?, val trackName: String = "")
+
+    /**
+     * Spotify is a catalogue, not a file host: read the track and artist from the
+     * link, then find a copy of it on SoundCloud or YouTube.
+     */
+    private fun resolveTarget(url: String): Target {
+        if (!Links.isSpotify(url)) return Target(url, null)
+        val (artist, title) = Links.spotifyTrack(url)
+            ?: throw NotAvailable("Spotify did not say what that track is. Try the link again.")
+        val match = Sources.findTrack(artist, title)
+            ?: throw NotAvailable("No good match for $artist - $title")
+        return Target(match.url, match, "$artist - $title")
     }
 
     fun run(
@@ -55,16 +63,20 @@ object Native {
         cancelRequested = false
         appContext = context.applicationContext
         val target = resolveTarget(url)
-            ?: throw NotAvailable("Could not work out which track that Spotify link is.")
-        listener.onDetail(if (target != url) "Found it on YouTube. Reading the link…" else "Reading the link…")
-        val info = Sources.info(target)
-        listener.onTitle(info.title)
+        if (target.match != null) {
+            listener.onTitle(target.trackName.ifBlank { target.match.title })
+            listener.onDetail("Matched on ${target.match.site}: ${target.match.title}")
+        } else {
+            listener.onDetail("Reading the link…")
+        }
+        val info = Sources.info(target.url)
+        if (target.match == null) listener.onTitle(info.title)
         listener.onDetail("Choosing the best file…")
 
         val cap = prefs.videoQuality.toIntOrNull() ?: 0
         val plan = Sources.pick(info, selector, wantVideo, cap)
         val name = safeName(info.title)
-        val headers = mediaHeaders(target)
+        val headers = mediaHeaders(target.url)
 
         if (plan.muxed != null) {
             val out = File(tmp, "$name.${plan.muxed.ext}")
@@ -188,7 +200,8 @@ object Native {
             if (failure is Net.Cancelled) throw failure
             // aria2 not delivering must never mean no file: finish it the built-in way.
             dest.delete()
-            path = "via built-in"
+            val why = (failure?.message ?: "unknown").take(60)
+            path = "via built-in (aria2: $why)"
             lastPath = path
             listener.onDetail("$label · aria2 stopped, finishing with the built-in transfer")
         }

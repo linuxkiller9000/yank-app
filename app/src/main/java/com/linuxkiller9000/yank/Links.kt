@@ -38,35 +38,49 @@ object Links {
     }
 
     /**
-     * Spotify links cannot be downloaded directly: spotdl needs a full Python
-     * environment that does not exist on Android. Ask Spotify's public oEmbed
-     * endpoint for the track's name, then search YouTube for it, which is the
-     * same fallback yank's desktop build uses when spotdl is missing.
+     * A Spotify link is a catalogue entry, not a file. Its embed page carries the
+     * track and the artists in its own JSON, and its oEmbed endpoint carries the
+     * title, both without any sign-in. That pair is what we search elsewhere for a
+     * copy we can actually download.
      */
+    fun spotifyTrack(url: String): Pair<String, String>? {
+        val id = Regex("""spotify\.com/(?:intl-[a-z-]+/)?track/([A-Za-z0-9]+)""").find(url)
+            ?.groupValues?.get(1)
+        val clean = url.substringBefore('?').substringBefore('&')
+
+        if (id != null) {
+            val embed = runCatching {
+                Net.get("https://open.spotify.com/embed/track/$id", emptyMap(), 15000)
+            }.getOrNull()
+            if (embed != null && embed.code in 200..299) {
+                val artist = Regex(""""artists":\s*\[\s*\{[^}]*?"name":"([^"]+)"""")
+                    .find(embed.body)?.groupValues?.get(1)
+                val title = Regex(""""name":"([^"]+)"""")
+                    .find(embed.body)?.groupValues?.get(1)
+                if (!title.isNullOrBlank()) {
+                    return (artist ?: "").trim() to title.trim()
+                }
+            }
+        }
+
+        val endpoint = "https://open.spotify.com/oembed?url=" + URLEncoder.encode(clean, "UTF-8")
+        val reply = runCatching { Net.get(endpoint, mapOf("Accept" to "application/json"), 15000) }.getOrNull()
+            ?: return null
+        if (reply.code !in 200..299) return null
+        val json = runCatching { JSONObject(reply.body) }.getOrNull() ?: return null
+        val title = json.optString("title").trim()
+        val artist = json.optString("author_name").trim()
+        if (title.isBlank()) return null
+        return artist to title
+    }
+
+    /** Kept for the older call sites: the pair as one search string. */
     fun spotifySearchQuery(url: String): String? {
-        val endpoint = "https://open.spotify.com/oembed?url=" + URLEncoder.encode(url, "UTF-8")
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 12000
-                readTimeout = 12000
-                setRequestProperty("Accept", "application/json")
-            }
-            if (connection.responseCode !in 200..299) return null
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val title = json.optString("title").trim()
-            val artist = json.optString("author_name").trim()
-            when {
-                title.isEmpty() -> null
-                artist.isEmpty() -> title
-                title.contains(artist, ignoreCase = true) -> title
-                else -> "$artist $title"
-            }
-        } catch (t: Throwable) {
-            null
-        } finally {
-            connection?.disconnect()
+        val (artist, title) = spotifyTrack(url) ?: return null
+        return when {
+            artist.isBlank() -> title
+            title.contains(artist, ignoreCase = true) -> title
+            else -> "$artist $title"
         }
     }
 }

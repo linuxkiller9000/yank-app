@@ -61,13 +61,18 @@ upload() {
 upload "yank-$VERSION$SUFFIX-arm64.apk" "/downloads/yank-$VERSION$SUFFIX-arm64.apk"
 upload "yank-$VERSION$SUFFIX-armv7.apk" "/downloads/yank-$VERSION$SUFFIX-armv7.apk"
 
-# Patches from whatever previous APKs are sitting in /downloads, one pair per ABI.
+# Patches from the recent APKs sitting in /downloads, one pair per ABI. Older builds
+# are skipped: their patches are megabytes of dead weight nobody is upgrading from.
+MIN_PATCH_FROM=${MIN_PATCH_FROM:-0.5.0}
 for abi in arm64 armv7; do
   NEW="/downloads/yank-$VERSION$SUFFIX-$abi.apk"
   for OLD in /downloads/yank-*"$SUFFIX"-$abi.apk; do
     case "$OLD" in *"yank-$VERSION$SUFFIX-$abi.apk") continue;; esac
     FROM=$(basename "$OLD" | sed -E "s/^yank-(.+)$SUFFIX-$abi\.apk$/\1/")
     [ -f "$OLD" ] || continue
+    # sort -V puts the older version first, so this is "FROM is at least MIN_PATCH_FROM".
+    [ "$(printf '%s\n%s\n' "$MIN_PATCH_FROM" "$FROM" | sort -V | head -1)" = "$MIN_PATCH_FROM" ] \
+      || { echo "  skipping patch from $FROM ($abi), older than $MIN_PATCH_FROM"; continue; }
     PATCH="/downloads/delta-$FROM-to-$VERSION$SUFFIX-$abi.patch"
     python3 /downloads/at/tools/mkpatch.py "$OLD" "$NEW" "$PATCH" >/dev/null
     python3 /downloads/at/tools/applypatch.py "$OLD" "$PATCH" /tmp/rebuilt.apk >/dev/null

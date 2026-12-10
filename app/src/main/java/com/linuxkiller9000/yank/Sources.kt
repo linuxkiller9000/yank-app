@@ -5,6 +5,7 @@ import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 
 /** One downloadable stream as an extractor reported it. */
@@ -433,6 +434,124 @@ object Sources {
             if (out.size >= limit) break
         }
         return out
+    }
+
+    /** url, title, uploader */
+    private fun searchService(serviceName: String, query: String, limit: Int = 8): List<Triple<String, String, String>> {
+        init()
+        val service = NewPipe.getService(serviceName)
+        val extractor = service.getSearchExtractor(query)
+        extractor.fetchPage()
+        val items = extractor.initialPage?.items ?: return emptyList()
+        val out = mutableListOf<Triple<String, String, String>>()
+        for (item in items) {
+            val stream = item as? org.schabi.newpipe.extractor.stream.StreamInfoItem ?: continue
+            val url = stream.url ?: continue
+            out.add(Triple(url, stream.name ?: "", stream.uploaderName ?: ""))
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    /**
+     * YouTube Music search. It is not a separate NewPipe service: the YouTube
+     * service switches to its music extractor when the first search filter is a
+     * music one. Results are turned back into plain youtube.com watch links, so a
+     * track matched there downloads through the same path as any other YouTube link.
+     */
+    private fun searchYouTubeMusic(query: String, limit: Int = 8): List<Triple<String, String, String>> {
+        init()
+        val service = NewPipe.getService(0)
+        val handler = service.searchQHFactory.fromQuery(
+            query,
+            listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS),
+            ""
+        )
+        val extractor = service.getSearchExtractor(handler)
+        extractor.fetchPage()
+        val items = extractor.initialPage?.items ?: return emptyList()
+        val out = mutableListOf<Triple<String, String, String>>()
+        for (item in items) {
+            val stream = item as? org.schabi.newpipe.extractor.stream.StreamInfoItem ?: continue
+            val url = watchUrl(stream.url) ?: continue
+            out.add(Triple(url, stream.name ?: "", stream.uploaderName ?: ""))
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    /** Turns a music.youtube.com (or any YouTube) link into a plain watch link. */
+    internal fun watchUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val id = Regex("[?&]v=([A-Za-z0-9_-]{6,})").find(url)?.groupValues?.get(1) ?: return null
+        return "https://www.youtube.com/watch?v=$id"
+    }
+
+    /** The services a track is looked for on, in the order they are tried. */
+    internal val trackSources = listOf("SoundCloud", "YouTube", "YouTube Music")
+
+    private fun searchSource(source: String, query: String, limit: Int = 8): List<Triple<String, String, String>> =
+        when (source) {
+            "YouTube Music" -> searchYouTubeMusic(query, limit)
+            else -> searchService(source, query, limit)
+        }
+
+    internal fun serviceNames(): List<String> = runCatching {
+        init()
+        NewPipe.getServices().map { it.serviceInfo?.name ?: "" }
+    }.getOrDefault(emptyList())
+
+    /** One track found on a site we can download from. */
+    data class TrackMatch(val url: String, val title: String, val site: String, val score: Double)
+
+    /**
+     * A Spotify track exists somewhere we can fetch it. SoundCloud is tried first
+     * because it is a music site and usually carries the real release, then
+     * YouTube, then YouTube Music. Each source's candidates are scored the same
+     * way, and a source is only skipped once nothing in it clears the threshold.
+     */
+    fun findTrack(artist: String, title: String): TrackMatch? {
+        val query = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
+        var best: TrackMatch? = null
+        for (source in trackSources) {
+            val results = runCatching { searchSource(source, query) }.getOrDefault(emptyList())
+            val scored = results.map { (url, name, uploader) ->
+                TrackMatch(url, name, source, trackScore(artist, title, "$name $uploader"))
+            }
+            val top = scored.maxByOrNull { it.score } ?: continue
+            if (best == null || top.score > best.score) best = top
+            if (top.score >= thresholdFor(source)) return top
+        }
+        // A weaker hit still beats nothing, as long as it names the artist.
+        return best?.takeIf { it.score >= 0.4 }
+    }
+
+    private fun thresholdFor(source: String): Double = when (source) {
+        "SoundCloud" -> 0.55
+        "YouTube Music" -> 0.5
+        else -> 0.5
+    }
+
+    private fun trackScore(artist: String, title: String, candidate: String): Double {
+        val text = candidate.lowercase()
+        val titleWords = words(title)
+        val artistWords = words(artist)
+        if (titleWords.isEmpty()) return 0.0
+        var score = titleWords.count { it in text }.toDouble() / titleWords.size
+        if (artistWords.isNotEmpty()) {
+            val artistHits = artistWords.count { it in text }.toDouble() / artistWords.size
+            score += artistHits * 0.4
+        }
+        if (text.contains("topic") || text.contains("vevo") || text.contains("official")) score += 0.15
+        if (artist.isNotBlank() && text.contains(artist.lowercase())) score += 0.1
+        score -= badVersionPenalty(title, candidate)
+        return score.coerceIn(0.0, 1.5)
+    }
+
+    private fun badVersionPenalty(title: String, candidate: String): Double {
+        val bad = listOf("cover", "remix", "slowed", "reverb", "8d", "sped up", "nightcore", "instrumental", "karaoke", "live")
+        val asked = bad.filter { title.contains(it, ignoreCase = true) }
+        return bad.count { candidate.contains(it, ignoreCase = true) && it !in asked } * 0.25
     }
 
     /** Picks the search result whose title looks most like the track asked for. */
