@@ -37,11 +37,9 @@ object Engine {
     private val items = mutableListOf<Item>()
     private var nextId = 1L
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
 
-    @Volatile
-    private var activeProcess: String? = null
+    private val activeProcesses = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     @Volatile
     var onFinished: (() -> Unit)? = null
@@ -237,7 +235,10 @@ object Engine {
     fun hasQueued(): Boolean = synchronized(lock) { items.any { it.status == Status.QUEUED } }
 
     fun cancel() {
-        activeProcess?.let { runCatching { YoutubeDL.getInstance().destroyProcessById(it) } }
+        synchronized(activeProcesses) {
+            activeProcesses.forEach { runCatching { YoutubeDL.getInstance().destroyProcessById(it) } }
+            activeProcesses.clear()
+        }
         synchronized(lock) {
             items.filter { it.status == Status.QUEUED || it.status == Status.WORKING }.forEach {
                 it.status = Status.FAILED
@@ -250,7 +251,7 @@ object Engine {
     fun start(context: Context) {
         if (!busy.compareAndSet(false, true)) return
         val app = context.applicationContext
-        worker.execute {
+        Thread {
             try {
                 runQueue(app)
             } catch (t: Throwable) {
@@ -260,29 +261,40 @@ object Engine {
                 main.post { onFinished?.invoke() }
                 notifyChange()
             }
-        }
+        }.start()
     }
 
     private fun runQueue(context: Context) {
         val prefs = Prefs(context)
         awaitEngine()
-        val tmp = File(context.getExternalFilesDir(null) ?: context.cacheDir, "yank-tmp").apply { mkdirs() }
-        while (true) {
-            val item = synchronized(lock) { items.firstOrNull { it.status == Status.QUEUED } } ?: break
-            update(item) {
-                it.status = Status.WORKING
-                it.progress = 0
-                it.detail = "Preparing…"
-            }
-            try {
-                downloadOne(context, prefs, tmp, item)
-            } catch (t: Throwable) {
-                update(item) {
-                    it.status = Status.FAILED
-                    it.detail = (t.message ?: "Download failed").take(140)
+        val root = File(context.getExternalFilesDir(null) ?: context.cacheDir, "yank-tmp").apply { mkdirs() }
+        // More than one download at a time is a setting, and each one gets its
+        // own scratch folder so two merges cannot tread on each other.
+        val lanes = prefs.concurrency.coerceIn(1, 3)
+        val threads = (1..lanes).map { lane ->
+            Thread {
+                while (true) {
+                    val item = synchronized(lock) { items.firstOrNull { it.status == Status.QUEUED } } ?: break
+                    update(item) {
+                        it.status = Status.WORKING
+                        it.progress = 0
+                        it.detail = "Preparing…"
+                    }
+                    val lane_dir = File(root, "item-${item.id}").apply { mkdirs() }
+                    try {
+                        downloadOne(context, prefs, lane_dir, item)
+                    } catch (t: Throwable) {
+                        update(item) {
+                            it.status = Status.FAILED
+                            it.detail = (t.message ?: "Download failed").take(140)
+                        }
+                    } finally {
+                        runCatching { lane_dir.deleteRecursively() }
+                    }
                 }
-            }
+            }.apply { name = "yank-lane-$lane"; start() }
         }
+        threads.forEach { runCatching { it.join() } }
     }
 
     /** The backend unpacks yt-dlp and ffmpeg on a background thread at app start.
@@ -332,8 +344,7 @@ object Engine {
         tmp.listFiles()?.forEach { stale ->
             if (stale.isFile) stale.delete()
         }
-        val processId = "yank-${item.id}"
-        activeProcess = processId
+        val processId = "yank-${item.id}-${System.nanoTime()}"
         val request = YoutubeDLRequest(target)
         val profile = SiteProfiles.forUrl(item.url)
         profile?.userAgent?.let { request.addOption("--user-agent", it) }
@@ -354,6 +365,7 @@ object Engine {
             } else {
                 request.addOption("-f", profile?.videoSelector ?: single)
                 request.addOption("--merge-output-format", "mp4/mkv")
+                addSubtitleOptions(request, prefs)
             }
         } else {
             request.addOption("-x")
@@ -390,6 +402,21 @@ object Engine {
                 Thread.sleep(4000)
                 item.log = ""
                 response = runRequest(request, processId, item)
+                output = (response.out ?: "") + "\n" + item.log
+            } else if (reason.contains("subtitle") && prefs.subtitles != "off") {
+                update(item) { it.detail = "Subtitles broke the merge. Downloading without them." }
+                val plain = YoutubeDLRequest(target)
+                plain.addOption("-f", item.formatSelector?.takeIf { it.isNotBlank() }
+                    ?: videoSelector(prefs.videoQuality))
+                plain.addOption("--merge-output-format", "mp4/mkv")
+                plain.addOption("--no-playlist")
+                prefs.cookiesPath.takeIf { it.isNotBlank() && File(it).isFile }
+                    ?.let { plain.addOption("--cookies", it) }
+                plain.addOption("--newline")
+                plain.addOption("-P", tmp.absolutePath)
+                plain.addOption("-o", "%(title)s.%(ext)s")
+                item.log = ""
+                response = runRequest(plain, processId, item)
                 output = (response.out ?: "") + "\n" + item.log
             } else if (formatGone && item.mode == Mode.VIDEO) {
                 update(item) { it.detail = "That quality is gone. Trying the best one left." }
@@ -517,13 +544,32 @@ object Engine {
         return "bv*$height[vcodec^=avc1]+ba[ext=m4a]/b$height[vcodec^=avc1]/bv*$height[vcodec^=avc1]+ba/b$height"
     }
 
+    /** Subtitles are embedded into the video file, so it stays one file. */
+    private fun addSubtitleOptions(request: YoutubeDLRequest, prefs: Prefs) {
+        when (prefs.subtitles) {
+            "english" -> {
+                request.addOption("--write-subs")
+                request.addOption("--write-auto-subs")
+                request.addOption("--embed-subs")
+                request.addOption("--sub-langs", "en.*,en")
+            }
+            "all" -> {
+                request.addOption("--write-subs")
+                request.addOption("--write-auto-subs")
+                request.addOption("--embed-subs")
+                request.addOption("--sub-langs", "all")
+            }
+        }
+    }
+
     private fun runRequest(request: YoutubeDLRequest, processId: String, item: Item): YoutubeDLResponse {
+        activeProcesses.add(processId)
         return try {
             YoutubeDL.getInstance().execute(request, processId) { progress, _, line ->
                 onLine(item, line, progress)
             }
         } finally {
-            activeProcess = null
+            activeProcesses.remove(processId)
         }
     }
 

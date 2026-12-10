@@ -55,9 +55,13 @@ class DownloadService : Service() {
     private fun buildNotification(): Notification {
         val queue = Engine.snapshot()
         val working = queue.firstOrNull { it.status == Engine.Status.WORKING }
+        val workingCount = queue.count { it.status == Engine.Status.WORKING }
         val done = queue.count { it.status == Engine.Status.SAVED }
         val total = queue.size
-        val title = working?.title?.ifBlank { "Downloading" } ?: "Yank"
+        val title = when {
+            workingCount > 1 -> "$workingCount downloads at once"
+            else -> working?.title?.ifBlank { "Downloading" } ?: "Yank"
+        }
         val text = when {
             working != null -> "${working.detail} · $done of $total done"
             done > 0 -> "$done saved"

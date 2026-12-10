@@ -537,6 +537,38 @@ class MainActivity : AppCompatActivity() {
             })
         }
 
+        val concurrencyState = dialog.findViewById<TextView>(R.id.concurrency_state)
+        fun renderConcurrency() {
+            concurrencyState.text = when (prefs.concurrency) {
+                1 -> "One at a time. Gentlest on a slow connection."
+                2 -> "Two at a time."
+                else -> "Three at a time. Fastest, uses the most data at once."
+            }
+        }
+        renderConcurrency()
+        dialog.findViewById<View>(R.id.concurrency_row).setOnClickListener {
+            prefs.concurrency = if (prefs.concurrency >= 3) 1 else prefs.concurrency + 1
+            renderConcurrency()
+        }
+
+        val subtitlesState = dialog.findViewById<TextView>(R.id.subtitles_state)
+        fun renderSubtitles() {
+            subtitlesState.text = when (prefs.subtitles) {
+                "english" -> "On. English subtitles are embedded in the video file."
+                "all" -> "On. Every subtitle track the site offers is embedded."
+                else -> "Off. Tap to turn on English, then all languages."
+            }
+        }
+        renderSubtitles()
+        dialog.findViewById<View>(R.id.subtitles_row).setOnClickListener {
+            prefs.subtitles = when (prefs.subtitles) {
+                "off" -> "english"
+                "english" -> "all"
+                else -> "off"
+            }
+            renderSubtitles()
+        }
+
         val snapshotsState = dialog.findViewById<TextView>(R.id.snapshots_state)
         val snapshotBuild = UpdateChecker.isSnapshotBuild(this)
         fun renderSnapshots() {

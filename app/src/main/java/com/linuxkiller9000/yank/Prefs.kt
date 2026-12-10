@@ -56,6 +56,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("snapshots", false)
         set(value) = sp.edit().putBoolean("snapshots", value).apply()
 
+    /** off, english, or all: whether a video download also embeds subtitles. */
+    var subtitles: String
+        get() = sp.getString("subtitles", "off") ?: "off"
+        set(value) = sp.edit().putString("subtitles", value).apply()
+
+    /** How many downloads may run at once: 1 to 3. */
+    var concurrency: Int
+        get() = sp.getInt("concurrency", 1)
+        set(value) = sp.edit().putInt("concurrency", value.coerceIn(1, 3)).apply()
+
     var lastEngineCheck: Long
         get() = sp.getLong("engine_check", 0L)
         set(value) = sp.edit().putLong("engine_check", value).apply()
