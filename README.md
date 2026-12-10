@@ -8,6 +8,10 @@ Built on yt-dlp through youtubedl-android, so it downloads the same way yank's d
 
 <img src="docs/screenshots/queue-light.png" width="250" alt="Queue in the light theme"> <img src="docs/screenshots/queue-dark.png" width="250" alt="Queue in the dark theme"> <img src="docs/screenshots/settings-dark.png" width="250" alt="Preferences">
 
+## Sites that need a login
+
+Instagram, Vimeo and Reddit want a signed-in session. Preferences, then Sign in to a site, opens a browser for that site inside the app; Yank keeps the cookies it leaves behind and hands them to yt-dlp with `--cookies`. Your password is never stored. Signing in to a second site adds to the same cookie file.
+
 ## Build
 
 Needs JDK 17 and the Android SDK with platform 34 and build-tools 34.0.0. The Gradle wrapper is included, so no separate Gradle install.
