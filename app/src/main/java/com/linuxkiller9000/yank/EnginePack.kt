@@ -114,7 +114,7 @@ object EnginePack {
                     }
                 }
                 publish(State(Phase.UNPACKING, "Unpacking the media engine…", 99, asset.bytes, asset.bytes))
-                unpack(cached, root(context))
+                unpack(context, cached, root(context))
                 // Counting files does not prove CPython can find its own standard
                 // library. Running it does, and that check decides whether this
                 // engine is allowed to be called ready.
@@ -132,7 +132,16 @@ object EnginePack {
                 marker(context).writeText("${asset.name}\n${asset.sha256}\n$detail\n")
                 publish(State(Phase.READY, "Media engine ready ($detail)", 100, asset.bytes, asset.bytes))
             } catch (t: Throwable) {
-                publish(State(Phase.FAILED, "The media engine could not be installed: ${t.message ?: "unknown error"}. Tap retry."))
+                // Paths in the message: a failure here is about where files are
+                // read from and written to, so say which is which.
+                publish(
+                    State(
+                        Phase.FAILED,
+                        "The media engine could not be installed: ${t.message ?: "unknown error"} " +
+                            "(engine ${root(context)}, scratch ${scratchDir(context)}, " +
+                            "pack ${embeddedPack(context)?.absolutePath ?: cached.absolutePath}). Tap retry."
+                    )
+                )
             } finally {
                 busy = false
             }
@@ -180,8 +189,23 @@ object EnginePack {
         }
     }
 
-    private fun unpack(pack: File, into: File) {
-        EngineUnpacker.unpack(pack, into, File(pack.parentFile, "unpack-scratch"))
+    /**
+     * Scratch space for unpacking. It must be in the app's own data: the pack
+     * itself lives in nativeLibraryDir, which is inside the installed APK and
+     * cannot be written to. Writing the scratch file next to the pack failed with
+     * ENOENT on a real phone.
+     */
+    fun scratchDir(context: Context): File = File(context.cacheDir, "engine-unpack")
+
+    private fun unpack(context: Context, pack: File, into: File) {
+        val scratch = scratchDir(context)
+        scratch.deleteRecursively()
+        scratch.mkdirs()
+        try {
+            EngineUnpacker.unpack(pack, into, scratch)
+        } finally {
+            scratch.deleteRecursively()
+        }
     }
 
     private fun sha256(file: File): String {
