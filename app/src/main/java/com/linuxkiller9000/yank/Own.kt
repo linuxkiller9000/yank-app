@@ -16,6 +16,19 @@ object Own {
     private val instagramHosts = listOf("instagram.com", "instagr.am")
     private val facebookHosts = listOf("facebook.com", "fb.watch", "m.facebook.com", "fb.com")
 
+    /** Which of our own readers handles this link, or null when none does. */
+    fun siteName(url: String): String? {
+        val host = Links.host(url)
+        if (host.isEmpty()) return null
+        return when {
+            matches(host, tiktokHosts) -> "TikTok"
+            matches(host, xHosts) -> "X"
+            matches(host, instagramHosts) -> "Instagram"
+            matches(host, facebookHosts) -> "Facebook"
+            else -> null
+        }
+    }
+
     fun handles(url: String): Boolean {
         val host = Links.host(url)
         if (host.isEmpty()) return false

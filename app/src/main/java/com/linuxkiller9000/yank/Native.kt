@@ -30,6 +30,10 @@ object Native {
     @Volatile
     var lastPath: String = ""
 
+    /** The path the router chose for the current link, kept for the row and the log. */
+    @Volatile
+    var lastRoute: String = ""
+
     fun options(url: String, audioOnly: Boolean): List<Option> {
         return Sources.options(Sources.info(resolveTarget(url).url), audioOnly)
     }
@@ -62,12 +66,15 @@ object Native {
     ): Result {
         cancelRequested = false
         appContext = context.applicationContext
+        // One place decides the path, and the row carries its reason from the start.
+        val route = Router.route(url)
+        lastRoute = route.reason
+        if (route.path == Router.Path.UNSUPPORTED) throw NotAvailable(route.reason)
+        listener.onDetail(route.reason)
         val target = resolveTarget(url)
         if (target.match != null) {
             listener.onTitle(target.trackName.ifBlank { target.match.title })
-            listener.onDetail("Matched on ${target.match.site}: ${target.match.title}")
-        } else {
-            listener.onDetail("Reading the link…")
+            listener.onDetail("Matched on ${target.match.site}: ${target.match.title} (found from the Spotify link)")
         }
         val info = Sources.info(target.url)
         if (target.match == null) listener.onTitle(info.title)

@@ -89,6 +89,12 @@ object Sources {
         null
     }
 
+    /** The name of the built-in extractor that reads this link, or null if none does. */
+    fun serviceNameFor(url: String): String? = runCatching {
+        init()
+        NewPipe.getServiceByUrl(url).serviceInfo?.name
+    }.getOrNull()
+
     fun info(url: String): MediaInfo {
         if (Own.handles(url)) return Own.info(url)
         return newPipeInfo(url)
