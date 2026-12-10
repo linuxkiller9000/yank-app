@@ -112,11 +112,14 @@ object Aria2 {
         if (!start(context)) throw IOException(failure ?: "aria2c would not start")
         dest.parentFile?.mkdirs()
 
+        // A URL that carries its own range= parameter (googlevideo) refuses a
+        // request whose Range header disagrees with it, so those get one connection.
+        val pinned = url.contains("range=")
         val options = JSONObject()
             .put("dir", dest.parentFile?.absolutePath ?: ".")
             .put("out", dest.name)
-            .put("split", "4")
-            .put("max-connection-per-server", "4")
+            .put("split", if (pinned) "1" else "4")
+            .put("max-connection-per-server", if (pinned) "1" else "4")
             .put("min-split-size", "1M")
             .put("continue", "true")
             .put("file-allocation", "none")

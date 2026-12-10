@@ -12,6 +12,10 @@ class TransferTest {
     private val url =
         "https://github.com/linuxkiller9000/yank-app/releases/download/v0.5.0/yank-0.5.0-arm64.apk"
 
+    /** Big enough that an interrupt actually lands mid-transfer. */
+    private val bigUrl =
+        "https://github.com/linuxkiller9000/yank-app/releases/download/v0.4.2/yank-0.4.2-arm64-v8a.apk"
+
     private fun sha(file: File): String =
         MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
 
@@ -33,39 +37,56 @@ class TransferTest {
     }
 
     @Test
+    fun urlWithItsOwnRangeParameterStillTransfers() {
+        // googlevideo style: the URL carries range=, and our ranged requests have to
+        // rewrite it rather than contradict it.
+        val target = File("/tmp/yank-range-param.bin")
+        target.delete()
+        Transfer.stateDir = File("/tmp/yank-transfer-state-range")
+        File("/tmp/yank-transfer-state-range").deleteRecursively()
+        val bytes = Transfer.download("$bigUrl?range=0-59975337", emptyMap(), target, { }, { false }, segments = 2)
+        println("RANGE-PARAM bytes=$bytes")
+        assertEquals(59_975_338L, bytes)
+        target.delete()
+    }
+
+    @Test
     fun cancelStopsAndResumeFinishes() {
-        val straight = File("/tmp/yank-straight.apk")
-        if (!straight.isFile) Net.download(url, emptyMap(), straight, { _, _ -> })
-        val target = File("/tmp/yank-resume.apk")
+        val straight = File("/tmp/yank-straight-big.bin")
+        straight.delete()
+        Net.download(bigUrl, emptyMap(), straight, { _, _ -> })
+        val target = File("/tmp/yank-resume.bin")
         target.delete()
         val state = File("/tmp/yank-transfer-state-resume")
         state.deleteRecursively()
         Transfer.stateDir = state
 
-        var stop = false
-        var seen = 0L
-        val worker = Thread {
-            runCatching {
-                Transfer.download(url, emptyMap(), target, { p -> seen = p.done }, { stop }, segments = 4)
-            }
+        // Deterministic cancel: the transfer stops on the 60th cancellation check,
+        // which is a few hundred kilobytes in, whatever the network speed is.
+        val checks = java.util.concurrent.atomic.AtomicInteger(0)
+        val cancelled = runCatching {
+            Transfer.download(
+                bigUrl, emptyMap(), target,
+                { },
+                { checks.incrementAndGet() > 60 },
+                segments = 4
+            )
         }
-        worker.start()
-        // let it get a couple of megabytes in, then pull the plug
-        val deadline = System.currentTimeMillis() + 20000
-        while (seen < 200_000L && System.currentTimeMillis() < deadline) Thread.sleep(50)
-        stop = true
-        worker.join(20000)
-        println("AFTER CANCEL partial=${target.length()} of ${straight.length()}")
-        assertTrue("nothing was downloaded before cancel", target.length() > 0)
-        assertTrue("the cancel did not stop it", target.length() < straight.length())
+        // The file is preallocated to its full length, so its size says nothing about
+        // progress; the resume state does.
+        println("CANCEL threw=${cancelled.exceptionOrNull()?.javaClass?.simpleName} size=${target.length()} of ${straight.length()}")
+        assertTrue("the transfer did not stop", cancelled.exceptionOrNull() is Net.Cancelled)
 
         val stateFile = File(state, target.name + ".yankpart")
-        println("RESUME STATE=" + stateFile.readText().replace("\n", " | "))
         assertTrue("no resume state was written", stateFile.isFile)
+        val savedDone = stateFile.readLines().drop(2).filter { it.isNotBlank() }
+            .sumOf { it.split("-")[2].toLong() }
+        println("RESUME STATE bytes=$savedDone of ${straight.length()}")
+        assertTrue("resume state claims nothing downloaded", savedDone > 0)
+        assertTrue("the transfer was not actually interrupted", savedDone < straight.length())
 
-        // Second run must continue from the recorded offsets, not restart.
-        var resumed = 0L
-        val finished = Transfer.download(url, emptyMap(), target, { p -> resumed = p.done }, { false }, segments = 4)
+        // Second run must continue from those offsets and produce the exact file.
+        val finished = Transfer.download(bigUrl, emptyMap(), target, { }, { false }, segments = 4)
         println("RESUMED bytes=$finished sha=${sha(target)}")
         assertEquals(straight.length(), finished)
         assertEquals(sha(straight), sha(target))

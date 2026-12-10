@@ -23,6 +23,17 @@ object Transfer {
     private const val SEGMENT_TRIES = 5
     private const val WHOLE_TRIES = 3
 
+    @Volatile
+    private var lastFailure: String? = null
+
+    private fun explainHttp(code: Int): String = when (code) {
+        403, 401 -> "the video server refused the request ($code) - the link and the request headers must match exactly"
+        404 -> "the video server says the file is gone (404) - the link probably expired"
+        416 -> "the video server rejected the byte range (416)"
+        in 500..599 -> "the video server had a problem ($code)"
+        else -> "HTTP $code"
+    }
+
     /** Where resume state lives. Null keeps it in memory only (used by host tests). */
     @Volatile
     var stateDir: File? = null
@@ -36,6 +47,7 @@ object Transfer {
         segments: Int = 4
     ): Long {
         dest.parentFile?.mkdirs()
+        lastFailure = null
         val probe = probe(url, headers)
         val total = probe.first
         val ranged = probe.second
@@ -101,8 +113,21 @@ object Transfer {
 
         state.save(stateFile(dest))
         report()
+        if (!state.complete() && state.doneBytes() == 0L) {
+            // Some CDNs refuse the parallel ranged form outright. One plain stream
+            // is slower but it is the shape that always works.
+            onProgress(Progress(0, total, 0, 0, 1))
+            return Net.download(
+                rangedUrl(url, 0, total - 1),
+                headers,
+                dest,
+                { done, len -> onProgress(Progress(done, len, 0, 0, 1)) },
+                cancelled
+            )
+        }
         if (!state.complete()) {
-            throw java.io.IOException("The transfer stopped at ${state.doneBytes()} of $total bytes")
+            val reason = lastFailure ?: "the server refused the request"
+            throw java.io.IOException("Stopped at ${state.doneBytes()} of $total bytes: $reason")
         }
         stateFile(dest)?.delete()
         if (dest.length() != total) {
@@ -112,9 +137,19 @@ object Transfer {
     }
 
     /** (total bytes or -1, whether ranges are honoured) */
+    /**
+     * googlevideo URLs carry their own `range=` query parameter and refuse a
+     * request whose Range header does not match it. Every ranged request therefore
+     * rewrites the parameter to the same bytes it asks for.
+     */
+    private fun rangedUrl(url: String, from: Long, to: Long): String {
+        if (!url.contains("range=")) return url
+        return url.replace(Regex("""([?&])range=\d*-\d*"""), "$1range=$from-$to")
+    }
+
     private fun probe(url: String, headers: Map<String, String>): Pair<Long, Boolean> {
         return runCatching {
-            val connection = URL(url).openConnection() as HttpURLConnection
+            val connection = URL(rangedUrl(url, 0, 0)).openConnection() as HttpURLConnection
             connection.connectTimeout = 15000
             connection.readTimeout = 15000
             connection.instanceFollowRedirects = true
@@ -149,7 +184,7 @@ object Transfer {
             tries++
             try {
                 val from = part.start + part.done
-                val connection = URL(url).openConnection() as HttpURLConnection
+                val connection = URL(rangedUrl(url, from, part.end)).openConnection() as HttpURLConnection
                 connection.connectTimeout = 15000
                 connection.readTimeout = 30000
                 connection.instanceFollowRedirects = true
@@ -158,7 +193,7 @@ object Transfer {
                 val code = connection.responseCode
                 if (code != 206) {
                     connection.disconnect()
-                    throw java.io.IOException("HTTP $code for a ranged request")
+                    throw java.io.IOException(explainHttp(code))
                 }
                 val raf = RandomAccessFile(dest, "rw")
                 try {
@@ -184,6 +219,7 @@ object Transfer {
                 }
             } catch (t: Throwable) {
                 if (t is Net.Cancelled) return
+                lastFailure = t.message ?: t.javaClass.simpleName
                 if (tries >= SEGMENT_TRIES) return
                 Thread.sleep(500L * tries)
             }

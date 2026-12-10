@@ -346,11 +346,13 @@ object Engine {
             return
         } catch (t: Throwable) {
             val raw = t.message ?: "Download failed"
+            val path = Native.lastPath
             update(item) {
                 it.status = Status.FAILED
-                it.detail = Sites.explain(raw).take(140)
+                val explained = Sites.explain(raw)
+                it.detail = (if (path.isNotBlank()) "$explained · $path" else explained).take(140)
                 it.fix = Sites.fixFor(raw)
-                it.log = raw
+                it.log = if (path.isNotBlank()) "$raw\n(transfer: $path)" else raw
             }
             return
         }

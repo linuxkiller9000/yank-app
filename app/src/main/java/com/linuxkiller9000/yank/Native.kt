@@ -26,6 +26,10 @@ object Native {
     @Volatile
     var appContext: Context? = null
 
+    /** Which transfer attempted the last job, so a failed row can say so. */
+    @Volatile
+    var lastPath: String = ""
+
     fun options(url: String, audioOnly: Boolean): List<Option> {
         val target = resolveTarget(url) ?: throw NotAvailable("Could not work out which track that Spotify link is.")
         return Sources.options(Sources.info(target), audioOnly)
@@ -122,6 +126,7 @@ object Native {
         val context = appContext ?: throw NotAvailable("The download backend is not ready yet.")
         var lastPercent = -1
         var path = if (Aria2.start(context)) "via aria2" else "via built-in"
+        lastPath = path
 
         fun report(done: Long, total: Long, speed: Long) {
             if (total > 0) {
@@ -161,6 +166,7 @@ object Native {
                             val failure = aria.exceptionOrNull()
                             if (failure is Net.Cancelled) throw failure
                             path = "via built-in"
+                            lastPath = path
                             Net.download(pieceUrl, headers, pieceFile, { _, _ -> }, { cancelRequested })
                         }
                     }
@@ -183,6 +189,7 @@ object Native {
             // aria2 not delivering must never mean no file: finish it the built-in way.
             dest.delete()
             path = "via built-in"
+            lastPath = path
             listener.onDetail("$label · aria2 stopped, finishing with the built-in transfer")
         }
 
@@ -218,13 +225,9 @@ object Native {
     private fun mediaHeaders(pageUrl: String): Map<String, String> {
         val host = Links.host(pageUrl)
         val map = mutableMapOf<String, String>()
-        map["User-Agent"] = if (
-            host.contains("googlevideo") || host.contains("soundcloud") || host.contains("sndcdn")
-        ) {
-            Net.MOBILE_UA
-        } else {
-            Net.DESKTOP_UA
-        }
+        // The exact string the page was read with. googlevideo binds the file to it,
+        // and a different UA on the transfer is a 403 with no body.
+        map["User-Agent"] = if (host.contains("tiktok")) Net.MOBILE_UA else Net.DESKTOP_UA
         val referer = when {
             host.contains("tiktok") -> "https://www.tiktok.com/"
             host.contains("instagram") || host.contains("cdninstagram") -> "https://www.instagram.com/"
