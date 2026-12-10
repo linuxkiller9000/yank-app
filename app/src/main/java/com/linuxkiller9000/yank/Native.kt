@@ -22,6 +22,10 @@ object Native {
 
     class Result(val file: File, val video: Boolean, val sidecars: List<File> = emptyList())
 
+    /** Set by the queue before a download starts; aria2 needs it to start its job. */
+    @Volatile
+    var appContext: Context? = null
+
     fun options(url: String, audioOnly: Boolean): List<Option> {
         val target = resolveTarget(url) ?: throw NotAvailable("Could not work out which track that Spotify link is.")
         return Sources.options(Sources.info(target), audioOnly)
@@ -45,6 +49,7 @@ object Native {
         listener: Listener
     ): Result {
         cancelRequested = false
+        appContext = context.applicationContext
         val target = resolveTarget(url)
             ?: throw NotAvailable("Could not work out which track that Spotify link is.")
         listener.onDetail(if (target != url) "Found it on YouTube. Reading the link…" else "Reading the link…")
@@ -134,7 +139,11 @@ object Native {
                             }
                         }
                     },
-                    cancelled = { cancelRequested }
+                    cancelled = { cancelRequested },
+                    fetchPiece = { pieceUrl, pieceFile ->
+                        val context = appContext ?: throw NotAvailable("The download backend is not ready yet.")
+                        Aria2.download(context, pieceUrl, headers, pieceFile, { }, { cancelRequested })
+                    }
                 )
                 listener.onDetail("Finishing the audio file…")
                 Muxer.remux(pieces, dest)
@@ -143,7 +152,9 @@ object Native {
             }
             return
         }
-        Transfer.download(
+        val context = appContext ?: throw NotAvailable("The download backend is not ready yet.")
+        Aria2.download(
+            context = context,
             url = stream.url,
             headers = headers,
             dest = dest,

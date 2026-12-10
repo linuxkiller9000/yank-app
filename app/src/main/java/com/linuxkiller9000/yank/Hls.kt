@@ -16,7 +16,8 @@ object Hls {
         headers: Map<String, String>,
         dest: File,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
-        cancelled: () -> Boolean = { false }
+        cancelled: () -> Boolean = { false },
+        fetchPiece: ((String, File) -> Long)? = null
     ): File {
         var mediaUrl = playlistUrl
         var text = Net.getOrThrow(playlistUrl, headers, 25000).body
@@ -46,10 +47,19 @@ object Hls {
 
         dest.parentFile?.mkdirs()
         var written = 0L
+        val partFile = File(dest.parentFile, dest.name + ".piece")
         dest.outputStream().use { sink ->
             pieces.forEachIndexed { index, piece ->
                 if (cancelled()) throw Net.Cancelled()
-                written += Net.downloadTo(piece, headers, sink, cancelled = cancelled)
+                if (fetchPiece != null) {
+                    partFile.delete()
+                    fetchPiece(piece, partFile)
+                    partFile.inputStream().use { it.copyTo(sink) }
+                    written += partFile.length()
+                    partFile.delete()
+                } else {
+                    written += Net.downloadTo(piece, headers, sink, cancelled = cancelled)
+                }
                 onProgress((index + 1).toLong(), pieces.size.toLong())
             }
         }

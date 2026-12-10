@@ -22,6 +22,10 @@ object Runner {
             Sources.init()
             started = true
             failure = null
+            Thread {
+                val ok = Aria2.start(context.applicationContext)
+                if (!ok) failure = Aria2.lastError() ?: "aria2c would not start"
+            }.apply { name = "yank-aria2"; start() }
         } catch (t: Throwable) {
             started = false
             failure = t.message ?: t.javaClass.simpleName
