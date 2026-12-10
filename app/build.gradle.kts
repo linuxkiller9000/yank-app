@@ -11,8 +11,8 @@ android {
         applicationId = "com.linuxkiller9000.yank"
         minSdk = 29
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.3.6"
+        versionCode = 11
+        versionName = "0.3.7"
     }
 
     splits {
@@ -92,4 +92,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.test:core:1.5.0")
+}
+
+// Lets the unpack test run against the real published engine pack when its path
+// is supplied, so the file we ship is opened in a test before it reaches a phone.
+tasks.withType<Test>().configureEach {
+    System.getenv("YANK_ENGINE_PACK")?.let { environment("YANK_ENGINE_PACK", it) }
 }

@@ -533,8 +533,7 @@ object Engine {
      * a still frame with no duration. So find out before starting.
      */
     fun ffmpegBinary(context: Context): File? = runCatching {
-        File(EnginePack.root(context), "ffmpeg").walkTopDown()
-            .firstOrNull { it.isFile && it.name.startsWith("ffmpeg") && it.canExecute() }
+        File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so").takeIf { it.isFile }
     }.getOrNull()
 
     fun videoSelector(quality: String): String {

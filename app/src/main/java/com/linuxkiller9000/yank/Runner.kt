@@ -26,6 +26,7 @@ object Runner {
     @Volatile private var pythonBin = ""
     @Volatile private var pythonHome = ""
     @Volatile private var ffmpegDir = ""
+    @Volatile private var ffmpegBin = ""
     @Volatile private var ytdlpPath = ""
     @Volatile private var cacheDir = ""
     @Volatile private var tmpDir = ""
@@ -33,7 +34,12 @@ object Runner {
 
     fun configure(context: Context, engineRoot: File) {
         nativeDir = context.applicationInfo.nativeLibraryDir
+        // Android only lets an app execute files from its native library folder,
+        // never from its own writable data folder. So the two executables stay in
+        // the APK as lib*.so, and only data (the Python stdlib, ffmpeg's shared
+        // libraries, the yt-dlp script) lives in the engine folder.
         pythonBin = File(nativeDir, "libpython.so").absolutePath
+        ffmpegBin = File(nativeDir, "libffmpeg.so").absolutePath
         pythonHome = File(engineRoot, "python").absolutePath
         ffmpegDir = File(engineRoot, "ffmpeg").absolutePath
         ytdlpPath = File(engineRoot, "yt-dlp").absolutePath
@@ -43,6 +49,7 @@ object Runner {
 
     fun available(): Boolean =
         pythonBin.isNotBlank() && File(pythonBin).isFile &&
+            ffmpegBin.isNotBlank() && File(ffmpegBin).isFile &&
             File(ytdlpPath).isFile && File(pythonHome, "usr/lib").isDirectory &&
             File(ffmpegDir, "usr/lib").isDirectory
 
@@ -71,7 +78,9 @@ object Runner {
 
     fun execute(request: Request, processId: String, onLine: (Float, Long, String) -> Unit): Response {
         val argv = mutableListOf(pythonBin, ytdlpPath)
-        argv += listOf("--ffmpeg-location", ffmpegDir, "--cache-dir", cacheDir)
+        // yt-dlp accepts the binary itself here, which is what keeps ffmpeg
+        // executable on Android 10 and later.
+        argv += listOf("--ffmpeg-location", ffmpegBin, "--cache-dir", cacheDir)
         argv += request.toArgs()
         argv += request.url
         val builder = ProcessBuilder(argv)

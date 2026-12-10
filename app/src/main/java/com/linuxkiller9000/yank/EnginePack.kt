@@ -138,37 +138,7 @@ object EnginePack {
     }
 
     private fun unpack(pack: File, into: File) {
-        ZipInputStream(pack.inputStream().buffered()).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                if (entry.isDirectory) continue
-                val name = entry.name
-                val destination = when (name) {
-                    "python.zip" -> File(into, "python")
-                    "ffmpeg.zip" -> File(into, "ffmpeg")
-                    "yt-dlp" -> File(into, "yt-dlp")
-                    else -> null
-                }
-                if (destination == null) continue
-                if (name.endsWith(".zip")) {
-                    destination.deleteRecursively()
-                    destination.mkdirs()
-                    ZipInputStream(zip).use { inner ->
-                        while (true) {
-                            val innerEntry = inner.nextEntry ?: break
-                            if (innerEntry.isDirectory) continue
-                            val file = File(destination, innerEntry.name)
-                            file.parentFile?.mkdirs()
-                            file.outputStream().use { out -> inner.copyTo(out) }
-                        }
-                    }
-                    destination.setLastModified(entry.time)
-                } else {
-                    destination.outputStream().use { out -> zip.copyTo(out) }
-                    destination.setExecutable(true)
-                }
-            }
-        }
+        EngineUnpacker.unpack(pack, into, File(pack.parentFile, "unpack-scratch"))
     }
 
     private fun sha256(file: File): String {
