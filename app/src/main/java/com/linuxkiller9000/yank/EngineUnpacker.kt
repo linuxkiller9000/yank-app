@@ -89,17 +89,26 @@ object EngineUnpacker {
      * of the file it names.
      */
     internal fun resolveLinkStubs(dir: File) {
-        val bareName = Regex("^[A-Za-z0-9._+-]{1,120}$")
-        val files = dir.walkTopDown().filter { it.isFile && it.length() in 1..200 }.toList()
-        for (file in files) {
-            val text = runCatching { file.readText().trim() }.getOrNull() ?: continue
-            if (!bareName.matches(text)) continue
-            val target = File(file.parentFile, text)
-            if (target == file || !target.isFile || target.length() <= 200) continue
-            runCatching {
-                file.delete()
-                target.copyTo(file, overwrite = true)
+        // Links can point at other links (libncursesw.so -> libncursesw.so.6 ->
+        // libncursesw.so.6.5), and some point into a subdirectory (libv4l/...), so
+        // this repeats until nothing changes.
+        val bareName = Regex("^[A-Za-z0-9._+/-]{1,160}$")
+        repeat(5) {
+            var changed = false
+            val files = dir.walkTopDown().filter { it.isFile && it.length() in 1..200 }.toList()
+            for (file in files) {
+                val text = runCatching { file.readText().trim() }.getOrNull() ?: continue
+                if (!bareName.matches(text) || text.startsWith("/") || text.contains("..")) continue
+                val target = File(file.parentFile, text)
+                if (target == file || !target.isFile || target.length() <= 200) continue
+                runCatching {
+                    file.delete()
+                    target.copyTo(file, overwrite = true)
+                    changed = true
+                }
             }
+            if (!changed) return
         }
     }
+
 }

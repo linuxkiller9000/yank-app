@@ -96,6 +96,16 @@ class EngineUnpackerTest {
         assertTrue(
             File(result.ffmpeg, "usr/lib").listFiles()?.any { it.name.startsWith("libavcodec") } == true
         )
+        // Every shared library in the shipped pack must be a real ELF file after
+        // unpacking. A leftover text stub is exactly what broke the interpreter on
+        // the device: the linker silently failed and zlib never loaded.
+        val libs = listOf(result.python, result.ffmpeg)
+            .flatMap { tree -> tree.walkTopDown().filter { it.isFile && it.name.contains(".so") }.toList() }
+        val stubs = libs.filter { file ->
+            file.length() < 200L || runCatching { file.inputStream().use { it -> it.read() != 0x7f } }.getOrDefault(true)
+        }
+        assertTrue("libraries still stubs after unpack: ${stubs.map { it.name }}", stubs.isEmpty())
+
         println(
             "REAL PACK ${pack.name}: python files=${result.python.walkTopDown().count()}, " +
                 "ffmpeg files=${result.ffmpeg.walkTopDown().count()}, yt-dlp bytes=${result.ytdlp.length()}"
