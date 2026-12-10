@@ -68,6 +68,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navHistoryLabel: TextView
     private lateinit var themeToggle: ImageButton
     private var pendingUpdate: UpdateChecker.Release? = null
+    private var resumeInstallAfterPermission = false
 
     private val refreshListener: () -> Unit = { refresh() }
 
@@ -99,6 +100,7 @@ class MainActivity : AppCompatActivity() {
         handleIntent(intent)
         refresh()
         UpdateBus.listeners.add(updateListener)
+        restoreReadyUpdate()
         renderUpdate()
         EngineUpdater.listeners.add(engineListener)
         renderEngine()
@@ -741,8 +743,25 @@ class MainActivity : AppCompatActivity() {
             }
             UpdateBus.State.READY -> {
                 row.visibility = View.VISIBLE
+                // Remember it: a restart must not lose a finished download.
+                UpdateBus.file?.let { file ->
+                    if (file.isFile) {
+                        prefs.readyUpdatePath = file.absolutePath
+                        prefs.readyUpdateVersion = release?.version ?: ""
+                    }
+                }
                 title.text = "Yank ${release?.version} is ready to install"
                 note.text = "${Media.humanSize(UpdateBus.bytes)} · Android asks you to confirm once"
+                bar.visibility = View.VISIBLE
+                bar.progress = 100
+                install.visibility = View.VISIBLE
+                install.text = "Install"
+                skip.visibility = View.GONE
+            }
+            UpdateBus.State.INSTALLING -> {
+                row.visibility = View.VISIBLE
+                title.text = "Waiting for Android's installer"
+                note.text = "Confirm there. If it closed without installing, tap Install again."
                 bar.visibility = View.VISIBLE
                 bar.progress = 100
                 install.visibility = View.VISIBLE
@@ -771,14 +790,37 @@ class MainActivity : AppCompatActivity() {
 
     private fun installUpdate() {
         when (UpdateBus.state) {
-            UpdateBus.State.READY -> {
+            UpdateBus.State.READY, UpdateBus.State.INSTALLING -> {
                 val file = UpdateBus.file
                 if (file == null || !file.isFile) {
                     UpdateBus.publish(UpdateBus.State.FAILED, "The downloaded file is gone. Tap retry.")
                     return
                 }
-                val opened = UpdateChecker.install(this, file)
-                if (!opened) toast("Allow Yank to install apps, then tap install again.")
+                when (val result = UpdateChecker.install(this, file)) {
+                    is UpdateChecker.InstallResult.Opened -> {
+                        UpdateBus.publish(
+                            UpdateBus.State.INSTALLING,
+                            "Android's installer is open. Confirm the install there; if nothing happened, tap Install again.",
+                            100,
+                            file.length(),
+                            file.length()
+                        )
+                    }
+                    is UpdateChecker.InstallResult.NeedsPermission -> {
+                        // Come back and finish the job without asking again.
+                        resumeInstallAfterPermission = true
+                        UpdateBus.publish(
+                            UpdateBus.State.READY,
+                            "Allow Yank to install apps on the next screen, then come back: the install continues on its own.",
+                            100,
+                            file.length(),
+                            file.length()
+                        )
+                    }
+                    is UpdateChecker.InstallResult.Failed -> {
+                        UpdateBus.publish(UpdateBus.State.FAILED, result.reason, 0, 0, 0)
+                    }
+                }
             }
             UpdateBus.State.FAILED, UpdateBus.State.FOUND -> {
                 val release = UpdateBus.release ?: pendingUpdate
@@ -791,6 +833,27 @@ class MainActivity : AppCompatActivity() {
             }
             else -> Unit
         }
+    }
+
+    /** A finished download survives a restart: the file is on disk, so offer it again. */
+    private fun restoreReadyUpdate() {
+        val path = prefs.readyUpdatePath
+        if (path.isBlank()) return
+        val file = java.io.File(path)
+        if (!file.isFile || file.length() == 0L) {
+            prefs.readyUpdatePath = ""
+            prefs.readyUpdateVersion = ""
+            return
+        }
+        UpdateBus.release = UpdateChecker.Release(
+            version = prefs.readyUpdateVersion,
+            apkUrl = "",
+            notes = "",
+            prerelease = false,
+            sizeBytes = file.length()
+        )
+        UpdateBus.file = file
+        UpdateBus.publish(UpdateBus.State.READY, "Ready to install.", 100, file.length(), file.length())
     }
 
     private fun openEntry(entry: HistoryEntry) {
@@ -842,6 +905,18 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         EngineBus.listeners.add(refreshListener)
         refresh()
+        if (resumeInstallAfterPermission) {
+            resumeInstallAfterPermission = false
+            if (UpdateBus.state == UpdateBus.State.READY) installUpdate()
+        }
+        // An update that already went in leaves nothing to offer.
+        val saved = prefs.readyUpdateVersion
+        if (saved.isNotBlank() &&
+            UpdateChecker.compare(UpdateChecker.currentVersion(this), saved) >= 0
+        ) {
+            prefs.readyUpdatePath = ""
+            prefs.readyUpdateVersion = ""
+        }
     }
 
     override fun onPause() {

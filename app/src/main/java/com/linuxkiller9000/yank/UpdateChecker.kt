@@ -226,24 +226,45 @@ object UpdateChecker {
         }
     }
 
-    /** Returns true when the system installer was opened, false when permission is still needed. */
-    fun install(context: Context, file: File): Boolean {
+    /** What happened when we tried to hand the file to Android's installer. */
+    sealed class InstallResult {
+        data object Opened : InstallResult()
+        data object NeedsPermission : InstallResult()
+        data class Failed(val reason: String) : InstallResult()
+    }
+
+    fun install(context: Context, file: File): InstallResult {
+        if (!file.isFile || file.length() == 0L) {
+            return InstallResult.Failed("The downloaded file is gone. Tap retry to download it again.")
+        }
         if (!context.packageManager.canRequestPackageInstalls()) {
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(intent) }
-            return false
+            val opened = runCatching { context.startActivity(intent) }.isSuccess
+            return if (opened) {
+                InstallResult.NeedsPermission
+            } else {
+                InstallResult.Failed("This phone would not open its \"install unknown apps\" screen. Open Settings, Apps, Yank, and allow installs there.")
+            }
+        }
+        val uri = try {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        } catch (t: Throwable) {
+            return InstallResult.Failed("Yank could not share the file with the installer: ${t.message ?: "unknown error"}")
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val target = context.packageManager.resolveActivity(intent, 0)
+        if (target == null) {
+            return InstallResult.Failed("This phone has no app that installs packages. Install the APK from your file manager instead.")
         }
         return try {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
             context.startActivity(intent)
-            true
+            InstallResult.Opened
         } catch (t: Throwable) {
-            false
+            InstallResult.Failed("The installer would not open: ${t.message ?: "unknown error"}")
         }
     }
 

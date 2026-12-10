@@ -66,6 +66,15 @@ class Prefs(context: Context) {
         get() = sp.getInt("concurrency", 1)
         set(value) = sp.edit().putInt("concurrency", value.coerceIn(1, 3)).apply()
 
+    /** A verified update APK waiting for the installer, so a restart does not lose it. */
+    var readyUpdatePath: String
+        get() = sp.getString("ready_update_path", "") ?: ""
+        set(value) = sp.edit().putString("ready_update_path", value).apply()
+
+    var readyUpdateVersion: String
+        get() = sp.getString("ready_update_version", "") ?: ""
+        set(value) = sp.edit().putString("ready_update_version", value).apply()
+
     var lastEngineCheck: Long
         get() = sp.getLong("engine_check", 0L)
         set(value) = sp.edit().putLong("engine_check", value).apply()

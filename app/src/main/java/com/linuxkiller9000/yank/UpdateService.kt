@@ -20,7 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 object UpdateBus {
 
-    enum class State { IDLE, CHECKING, FOUND, DOWNLOADING, VERIFYING, READY, FAILED }
+    enum class State { IDLE, CHECKING, FOUND, DOWNLOADING, VERIFYING, READY, INSTALLING, FAILED }
 
     @Volatile var state: State = State.IDLE
     @Volatile var release: UpdateChecker.Release? = null
