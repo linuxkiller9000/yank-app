@@ -82,7 +82,11 @@ object Runner {
         if (!available()) return false to "The media engine files are missing."
         val stdlib = runCapture(listOf(pythonBin, "-c", "import encodings, sys; sys.stdout.write(sys.version)"))
         if (stdlib.first != 0) {
-            return false to "The Python engine could not start: ${firstProblem(stdlib.second)}"
+            // Carry the paths in the message: the next report of this failing should
+            // not need another round trip to find out where the interpreter looked.
+            return false to "The Python engine could not start: ${firstProblem(stdlib.second)} " +
+                "(PYTHONHOME=$pythonHome, stdlib=${File(pythonHome, "lib/python3.12").absolutePath}, " +
+                "present=${File(pythonHome, "lib/python3.12/encodings").isDirectory})"
         }
         val engine = runCapture(listOf(pythonBin, ytdlpPath, "--version"))
         if (engine.first != 0) {

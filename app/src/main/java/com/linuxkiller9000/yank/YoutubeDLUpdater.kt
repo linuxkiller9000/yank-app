@@ -64,12 +64,22 @@ object EngineUpdater {
                         runCatching { backup.renameTo(target) }
                         State(Phase.FAILED, "yt-dlp could not be replaced. Tap to retry.", from)
                     } else {
-                        runCatching { backup.delete() }
-                        val to = version(context).ifBlank { from }
-                        if (to.isNotBlank() && to != from) {
-                            State(Phase.UPDATED, "Download engine updated: $from → $to", from, to)
+                        // A downloaded yt-dlp is only good if the engine still starts
+                        // with it. If it does not, put the previous one back and say
+                        // exactly why, rather than leaving downloads broken silently.
+                        val check = Runner.selfCheck()
+                        if (!check.first) {
+                            runCatching { target.delete() }
+                            if (backup.isFile) runCatching { backup.renameTo(target) }
+                            State(Phase.FAILED, "${check.second} The previous engine was put back.", from, from)
                         } else {
-                            State(Phase.CURRENT, "Download engine is current (${to.ifBlank { from }})", from, to)
+                            runCatching { backup.delete() }
+                            val to = check.second.ifBlank { from }
+                            if (to.isNotBlank() && to != from) {
+                                State(Phase.UPDATED, "Download engine updated: $from → $to", from, to)
+                            } else {
+                                State(Phase.CURRENT, "Download engine is current (${to.ifBlank { from }})", from, to)
+                            }
                         }
                     }
                 }
