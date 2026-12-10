@@ -143,21 +143,23 @@ object Native {
             }
             return
         }
-        Net.download(
+        Transfer.download(
             url = stream.url,
             headers = headers,
             dest = dest,
-            onProgress = { done, total ->
+            onProgress = { progress ->
+                val total = progress.total
                 if (total > 0) {
-                    val fraction = (done.toDouble() / total).coerceIn(0.0, 1.0)
+                    val fraction = (progress.done.toDouble() / total).coerceIn(0.0, 1.0)
                     val percent = from + ((to - from) * fraction).toInt()
                     if (percent != lastPercent) {
                         lastPercent = percent
                         listener.onProgress(percent)
-                        listener.onDetail("$label · $percent%")
+                        val speed = if (progress.speedBps > 0) " · ${Media.humanSize(progress.speedBps)}/s" else ""
+                        listener.onDetail("$label · $percent%$speed")
                     }
-                } else if (done > 0) {
-                    listener.onDetail("$label · ${Media.humanSize(done)}")
+                } else if (progress.done > 0) {
+                    listener.onDetail("$label · ${Media.humanSize(progress.done)}")
                 }
             },
             cancelled = { cancelRequested }
