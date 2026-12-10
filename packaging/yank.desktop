@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Yank
+GenericName=Audio downloader
+Comment=Download audio from YouTube and Spotify links
+Exec=yank
+Icon=yank
+Terminal=false
+Categories=AudioVideo;Audio;Network;
+Keywords=youtube;spotify;audio;download;mp3;
+StartupWMClass=yank

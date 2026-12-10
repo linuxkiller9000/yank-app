@@ -1,0 +1,6 @@
+# Runtime dependencies (pip route). On Arch prefer pacman, see README.
+PyQt6>=6.7,<7
+yt-dlp>=2025.9.26
+# spotdl 4.x does not install on Python 3.14 yet. Without it, Spotify links
+# fall back to a YouTube search through yt-dlp.
+spotdl>=4.2.10,<5; python_version < "3.14"

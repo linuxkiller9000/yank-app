@@ -1,0 +1,39 @@
+name: linux-bundle
+# Self-contained Linux build (Python, Qt, yt-dlp, spotdl inside). ffmpeg stays a system package.
+# Run it by hand (Actions tab) when you want the tar.gz; it is an artifact, not attached to releases.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: System libraries Qt needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libegl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libdbus-1-3 libfontconfig1 libglib2.0-0
+      - name: Build
+        run: |
+          python -m pip install -r requirements.txt pyinstaller
+          pyinstaller --noconfirm --clean --onedir --windowed --name Yank \
+            --add-data assets/icon-master.png:. --add-data assets/icon.ico:. --add-data assets/icon.svg:. \
+            --collect-all yt_dlp --collect-all spotdl --collect-data pykakasi \
+            yank-mb3.py
+      - name: Smoke test the bundle
+        run: |
+          QT_QPA_PLATFORM=offscreen ./dist/Yank/Yank --smoke-test
+          ./dist/Yank/Yank --yank-backend yt-dlp --version
+          ./dist/Yank/Yank --yank-backend spotdl --version
+      - name: Package
+        run: |
+          tar -C dist -czf yank-linux-x86_64.tar.gz Yank
+          ls -l yank-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yank-linux-x86_64
+          path: yank-linux-x86_64.tar.gz

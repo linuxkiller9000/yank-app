@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+work/
+build/
+dist/
+releases/
+*.pkg.tar.zst
+packaging/src/
+packaging/pkg/
+.venv/

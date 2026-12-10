@@ -1,0 +1,25 @@
+# Maintainer: none
+# Builds the package from a local checkout of the yank repo (no download).
+# Use build.sh, or: YANK_SRC=/path/to/yank makepkg -si
+pkgname=yank
+pkgver=1.1.0
+pkgrel=1
+pkgdesc='Desktop audio downloader for YouTube and Spotify links (Yank MB3)'
+arch=('any')
+url='https://github.com/linuxkiller9000/yank'
+# No licence is declared: the original authorship of this app is unknown.
+license=('custom:unknown')
+depends=('python' 'python-pyqt6' 'qt6-wayland' 'yt-dlp' 'ffmpeg')
+optdepends=('spotdl: Spotify downloads through spotdl (spotdl needs Python < 3.14, so without it Yank falls back to a YouTube search)')
+options=('!strip')
+
+package() {
+    local src="${YANK_SRC:?set YANK_SRC to the yank checkout (build.sh does this)}"
+    install -d "$pkgdir/usr/lib/yank/assets"
+    install -m644 "$src/yanked_app.py" "$src/yank-mb3.py" "$pkgdir/usr/lib/yank/"
+    install -m644 "$src/assets/icon-master.png" "$src/assets/icon.ico" "$pkgdir/usr/lib/yank/assets/"
+    install -Dm755 "$src/packaging/yank.sh" "$pkgdir/usr/bin/yank"
+    install -Dm644 "$src/packaging/yank.desktop" "$pkgdir/usr/share/applications/yank.desktop"
+    install -Dm644 "$src/assets/icon.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/yank.svg"
+    install -Dm644 "$src/assets/icon-256.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/yank.png"
+}
