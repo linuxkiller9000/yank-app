@@ -69,6 +69,12 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) importCookies(uri)
     }
 
+    private val siteLogin = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            toast(prefs.cookiesLabel.ifBlank { "Cookies saved." })
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = Prefs(this)
         AppCompatDelegate.setDefaultNightMode(
@@ -262,6 +268,31 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    /** The sites that need a signed-in session, in the order the tests found them. */
+    private fun chooseSiteToSignIn() {
+        val options = Sites.entries.filter { it.hosts.isNotEmpty() }
+        val labels = options.map { entry ->
+            val state = when (entry.state) {
+                Sites.State.WORKS -> "works without a login"
+                Sites.State.NEEDS_LOGIN -> "needs a login"
+                Sites.State.UNVERIFIED -> "not confirmed"
+            }
+            "${entry.name} - $state"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Sign in to a site")
+            .setItems(labels) { _, index ->
+                val entry = options[index]
+                val intent = Intent(this, LoginActivity::class.java)
+                    .putExtra(LoginActivity.EXTRA_SITE, entry.name)
+                    .putExtra(LoginActivity.EXTRA_URL, "https://${entry.hosts.first()}/")
+                    .putStringArrayListExtra(LoginActivity.EXTRA_HOSTS, ArrayList(entry.hosts))
+                siteLogin.launch(intent)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun showSites() {
         val body = Sites.entries.joinToString("\n\n") { entry ->
             val state = when (entry.state) {
@@ -370,6 +401,16 @@ class MainActivity : AppCompatActivity() {
             prefs.cookiesLabel.ifBlank { "Cookies loaded." }
         } else {
             "None. Instagram, Vimeo and Reddit need one."
+        }
+        dialog.findViewById<TextView>(R.id.login_state).text =
+            if (prefs.cookiesPath.isNotBlank()) {
+                "Cookies in place. Add another site any time."
+            } else {
+                "Instagram, Vimeo and Reddit need a signed-in session."
+            }
+        dialog.findViewById<View>(R.id.login_row).setOnClickListener {
+            dialog.dismiss()
+            chooseSiteToSignIn()
         }
         dialog.findViewById<View>(R.id.cookies_row).setOnClickListener {
             pickCookies.launch(arrayOf("text/plain", "application/octet-stream", "*/*"))

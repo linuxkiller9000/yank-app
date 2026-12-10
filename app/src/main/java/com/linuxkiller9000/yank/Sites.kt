@@ -40,7 +40,7 @@ object Sites {
             "Instagram",
             listOf("instagram.com"),
             State.NEEDS_LOGIN,
-            "Tested: Instagram answered with login/rate-limit required. Add a cookies file and it downloads."
+            "Tested: Instagram answered with login/rate-limit required. Sign in under Preferences and it downloads."
         ),
         Entry(
             "TikTok",
@@ -58,13 +58,13 @@ object Sites {
             "Vimeo",
             listOf("vimeo.com"),
             State.NEEDS_LOGIN,
-            "Tested: Vimeo's web client now wants a signed-in session. Needs a cookies file."
+            "Tested: Vimeo's web client now wants a signed-in session. Sign in under Preferences."
         ),
         Entry(
             "Reddit",
             listOf("reddit.com", "redd.it"),
             State.NEEDS_LOGIN,
-            "Tested: Reddit requires an account for its API. Needs a cookies file."
+            "Tested: Reddit requires an account for its API. Sign in under Preferences."
         ),
         Entry(
             "Everything else yt-dlp supports",
@@ -89,10 +89,10 @@ object Sites {
             text.contains("ip address is blocked") ->
                 "The site blocked this network for that post."
             text.contains("sign in to confirm") || text.contains("not a bot") ->
-                "YouTube asked for a sign-in check. Try again, or add a cookies file."
+                "YouTube asked for a sign-in check. Try again, or sign in under Preferences."
             text.contains("login required") || text.contains("log in") || text.contains("sign in") ||
                 text.contains("cookies") || text.contains("authentication") || text.contains("rate-limit") ->
-                "This site needs you signed in. Add a cookies file in Preferences."
+                "This site needs you signed in. Preferences, Sign in to a site, then try the link again."
             text.contains("unsupported url") || text.contains("no suitable extractor") ->
                 "Yank does not support that site yet."
             text.contains("video unavailable") || text.contains("not available") ||
