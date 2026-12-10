@@ -1,0 +1,555 @@
+package com.linuxkiller9000.yank
+
+import android.app.Dialog
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var prefs: Prefs
+    private val queueAdapter = QueueAdapter()
+    private val historyAdapter = HistoryAdapter { openEntry(it) }
+
+    private var mode = Engine.Mode.AUDIO
+    private var pendingClipboard: String? = null
+
+    private lateinit var pageQueue: View
+    private lateinit var pageHistory: View
+    private lateinit var modeAudio: TextView
+    private lateinit var modeVideo: TextView
+    private lateinit var modeChip: TextView
+    private lateinit var folderPath: TextView
+    private lateinit var linksInput: EditText
+    private lateinit var clipboardRow: LinearLayout
+    private lateinit var clipboardText: TextView
+    private lateinit var itemCount: TextView
+    private lateinit var progressLabel: TextView
+    private lateinit var overallProgress: ProgressBar
+    private lateinit var queueEmpty: View
+    private lateinit var historyEmpty: View
+    private lateinit var navQueue: LinearLayout
+    private lateinit var navHistory: LinearLayout
+    private lateinit var navQueueIcon: ImageView
+    private lateinit var navQueueLabel: TextView
+    private lateinit var navHistoryIcon: ImageView
+    private lateinit var navHistoryLabel: TextView
+    private lateinit var themeToggle: ImageButton
+    private var pendingUpdate: UpdateChecker.Release? = null
+
+    private val refreshListener: () -> Unit = { refresh() }
+
+    private val pickCookies = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importCookies(uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        prefs = Prefs(this)
+        AppCompatDelegate.setDefaultNightMode(
+            if (prefs.darkTheme) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+        )
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        mode = prefs.mode
+        bind()
+        renderMode()
+        showPage(0)
+        handleIntent(intent)
+        refresh()
+        checkForUpdates(false)
+    }
+
+    private fun bind() {
+        pageQueue = findViewById(R.id.page_queue)
+        pageHistory = findViewById(R.id.page_history)
+        modeAudio = findViewById(R.id.mode_audio)
+        modeVideo = findViewById(R.id.mode_video)
+        modeChip = findViewById(R.id.mode_chip)
+        folderPath = findViewById(R.id.folder_path)
+        linksInput = findViewById(R.id.links_input)
+        clipboardRow = findViewById(R.id.clipboard_row)
+        clipboardText = findViewById(R.id.clipboard_text)
+        itemCount = findViewById(R.id.item_count)
+        progressLabel = findViewById(R.id.progress_label)
+        overallProgress = findViewById(R.id.overall_progress)
+        queueEmpty = findViewById(R.id.queue_empty)
+        historyEmpty = findViewById(R.id.history_empty)
+        navQueue = findViewById(R.id.nav_queue)
+        navHistory = findViewById(R.id.nav_history)
+        navQueueIcon = findViewById(R.id.nav_queue_icon)
+        navQueueLabel = findViewById(R.id.nav_queue_label)
+        navHistoryIcon = findViewById(R.id.nav_history_icon)
+        navHistoryLabel = findViewById(R.id.nav_history_label)
+        themeToggle = findViewById(R.id.theme_toggle)
+
+        val queueList: RecyclerView = findViewById(R.id.queue_list)
+        queueList.layoutManager = LinearLayoutManager(this)
+        queueList.adapter = queueAdapter
+
+        val historyList: RecyclerView = findViewById(R.id.history_list)
+        historyList.layoutManager = LinearLayoutManager(this)
+        historyList.adapter = historyAdapter
+
+        modeAudio.setOnClickListener { setMode(Engine.Mode.AUDIO) }
+        modeVideo.setOnClickListener { setMode(Engine.Mode.VIDEO) }
+        findViewById<View>(R.id.start_button).setOnClickListener { startDownloads() }
+        findViewById<View>(R.id.retry_failed).setOnClickListener { retryFailed() }
+        findViewById<View>(R.id.browse_button).setOnClickListener { chooseFolder() }
+        findViewById<View>(R.id.clear_links).setOnClickListener {
+            linksInput.setText("")
+            pendingClipboard = null
+            clipboardRow.visibility = View.GONE
+        }
+        findViewById<View>(R.id.clipboard_add).setOnClickListener { addClipboardLink() }
+        findViewById<View>(R.id.settings_button).setOnClickListener { showSettings() }
+        themeToggle.setOnClickListener { toggleTheme() }
+        themeToggle.setImageResource(if (prefs.darkTheme) R.drawable.ic_sun else R.drawable.ic_moon)
+
+        findViewById<View>(R.id.update_install).setOnClickListener { installUpdate() }
+        findViewById<View>(R.id.update_skip).setOnClickListener { skipUpdate() }
+        findViewById<View>(R.id.channel_badge).visibility =
+            if (UpdateChecker.isSnapshotBuild(this)) View.VISIBLE else View.GONE
+        navQueue.setOnClickListener { showPage(0) }
+        navHistory.setOnClickListener { showPage(1) }
+    }
+
+    private fun setMode(next: Engine.Mode) {
+        mode = next
+        prefs.mode = next
+        renderMode()
+    }
+
+    private fun renderMode() {
+        val audio = mode == Engine.Mode.AUDIO
+        modeAudio.setBackgroundResource(if (audio) R.drawable.bg_segment_active else 0)
+        modeVideo.setBackgroundResource(if (audio) 0 else R.drawable.bg_segment_active)
+        val active = ContextCompat.getColor(this, R.color.text_primary)
+        val idle = ContextCompat.getColor(this, R.color.text_secondary)
+        modeAudio.setTextColor(if (audio) active else idle)
+        modeVideo.setTextColor(if (audio) idle else active)
+        modeChip.text = if (audio) {
+            "${prefs.audioFormat.uppercase()} · ${if (prefs.audioQuality == "best") "BEST" else prefs.audioQuality + " KBPS"}"
+        } else {
+            "MP4 · ${if (prefs.videoQuality == "best") "BEST" else prefs.videoQuality + "P"}"
+        }
+        folderPath.text = prefs.folderFor(mode)
+    }
+
+    private fun showPage(index: Int) {
+        pageQueue.visibility = if (index == 0) View.VISIBLE else View.GONE
+        pageHistory.visibility = if (index == 1) View.VISIBLE else View.GONE
+        val accent = ContextCompat.getColor(this, R.color.accent)
+        val onAccent = ContextCompat.getColor(this, R.color.on_accent)
+        val idle = ContextCompat.getColor(this, R.color.text_secondary)
+        navQueue.setBackgroundResource(if (index == 0) R.drawable.bg_nav_active else R.drawable.bg_nav_item)
+        navHistory.setBackgroundResource(if (index == 1) R.drawable.bg_nav_active else R.drawable.bg_nav_item)
+        navQueueLabel.setTextColor(if (index == 0) onAccent else idle)
+        navHistoryLabel.setTextColor(if (index == 1) onAccent else idle)
+        navQueueIcon.setColorFilter(if (index == 0) onAccent else idle)
+        navHistoryIcon.setColorFilter(if (index == 1) onAccent else idle)
+        if (index == 1) refresh()
+    }
+
+    private fun refresh() {
+        val queue = Engine.snapshot()
+        queueAdapter.submit(queue)
+        val saved = queue.count { it.status == Engine.Status.SAVED }
+        val failed = queue.count { it.status == Engine.Status.FAILED }
+        itemCount.text = if (queue.size == 1) "1 ITEM" else "${queue.size} ITEMS"
+        queueEmpty.visibility = if (queue.isEmpty()) View.VISIBLE else View.GONE
+        val working = queue.firstOrNull { it.status == Engine.Status.WORKING }
+        overallProgress.progress = when {
+            working != null -> working.progress
+            queue.isNotEmpty() && saved == queue.size -> 100
+            else -> 0
+        }
+        progressLabel.text = when {
+            working != null -> "${working.progress}% · ${working.title.take(30)}"
+            queue.isEmpty() -> getString(R.string.ready_when_you_are)
+            failed > 0 && saved + failed == queue.size -> "$failed failed"
+            saved == queue.size -> "All saved"
+            else -> getString(R.string.ready_when_you_are)
+        }
+        val history = prefs.history()
+        historyAdapter.submit(history)
+        historyEmpty.visibility = if (history.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun startDownloads() {
+        val urls = Links.extract(linksInput.text.toString())
+        if (urls.isEmpty()) {
+            toast("Paste a link first.")
+            return
+        }
+        val initError = YankApp.initError
+        if (initError != null) {
+            toast("The download engine could not start: $initError")
+            return
+        }
+        if (!YankApp.ready) {
+            toast("The engine is still starting. One second.")
+            return
+        }
+        val added = Engine.enqueue(urls, mode)
+        if (added == 0) {
+            toast("Those links are already queued.")
+            return
+        }
+        linksInput.setText("")
+        pendingClipboard = null
+        clipboardRow.visibility = View.GONE
+        ensureNotificationPermission()
+        DownloadService.start(this)
+        refresh()
+    }
+
+    private fun retryFailed() {
+        Engine.retryFailed()
+        if (YankApp.ready) DownloadService.start(this)
+        refresh()
+    }
+
+    private fun addClipboardLink() {
+        val link = pendingClipboard ?: return
+        val current = linksInput.text.toString().trim()
+        linksInput.setText(if (current.isEmpty()) link else "$current\n$link")
+        linksInput.setSelection(linksInput.text.length)
+        pendingClipboard = null
+        clipboardRow.visibility = View.GONE
+    }
+
+    private fun importCookies(uri: Uri) {
+        Thread {
+            val message = try {
+                val target = java.io.File(filesDir, "cookies.txt")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("empty file")
+                val lines = target.readLines().count { it.isNotBlank() && !it.startsWith("#") }
+                prefs.cookiesPath = target.absolutePath
+                prefs.cookiesLabel = "Added ${lines} cookies"
+                "Cookies loaded ($lines lines)."
+            } catch (t: Throwable) {
+                "Could not read that file: ${t.message ?: "unknown error"}"
+            }
+            runOnUiThread { toast(message) }
+        }.start()
+    }
+
+    private fun showSites() {
+        val body = Sites.entries.joinToString("\n\n") { entry ->
+            val state = when (entry.state) {
+                Sites.State.WORKS -> "works"
+                Sites.State.NEEDS_LOGIN -> "needs a login"
+                Sites.State.UNVERIFIED -> "not confirmed"
+            }
+            "${entry.name} · $state\n${entry.note}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Tested on 10 Dec, yt-dlp 2025.11.12")
+            .setMessage(body)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun chooseFolder() {
+        val options = if (mode == Engine.Mode.VIDEO) {
+            arrayOf("Movies/Yank", "Download/Yank")
+        } else {
+            arrayOf("Music/Yank", "Download/Yank")
+        }
+        val current = prefs.folderFor(mode)
+        AlertDialog.Builder(this)
+            .setTitle("Where should Yank save?")
+            .setSingleChoiceItems(options, options.indexOf(current).coerceAtLeast(0)) { dialog, which ->
+                if (mode == Engine.Mode.VIDEO) prefs.videoFolder = options[which] else prefs.audioFolder = options[which]
+                folderPath.text = options[which]
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun showSettings() {
+        buildSettingsDialog().show()
+    }
+
+    private fun buildSettingsDialog(): Dialog {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setContentView(R.layout.dialog_settings)
+        dialog.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+
+        val formats = listOf("mp3", "m4a", "opus", "flac")
+        val qualities = listOf("best", "320", "256", "192", "128")
+        val resolutions = listOf("best", "2160", "1440", "1080", "720", "480", "360")
+
+        val formatSpinner = dialog.findViewById<Spinner>(R.id.format_spinner)
+        val qualitySpinner = dialog.findViewById<Spinner>(R.id.quality_spinner)
+        val resolutionSpinner = dialog.findViewById<Spinner>(R.id.resolution_spinner)
+        val folderLabel = dialog.findViewById<TextView>(R.id.settings_folder_path)
+        val engineStatus = dialog.findViewById<TextView>(R.id.update_engine_status)
+
+        formatSpinner.adapter = labelAdapter(formats.map { it.uppercase() })
+        qualitySpinner.adapter = labelAdapter(qualities.map { if (it == "best") "Best available" else "$it kbps" })
+        resolutionSpinner.adapter = labelAdapter(resolutions.map { if (it == "best") "Best available" else "$it p" })
+        formatSpinner.setSelection(formats.indexOf(prefs.audioFormat).coerceAtLeast(0))
+        qualitySpinner.setSelection(qualities.indexOf(prefs.audioQuality).coerceAtLeast(0))
+        resolutionSpinner.setSelection(resolutions.indexOf(prefs.videoQuality).coerceAtLeast(0))
+        folderLabel.text = prefs.folderFor(mode)
+
+        dialog.findViewById<View>(R.id.settings_folder_row).setOnClickListener {
+            dialog.dismiss()
+            chooseFolder()
+        }
+
+        dialog.findViewById<View>(R.id.update_engine_row).setOnClickListener {
+            engineStatus.text = "Updating yt-dlp…"
+            Thread {
+                val message = try {
+                    YoutubeDLUpdater.update(this)
+                } catch (t: Throwable) {
+                    "Could not update: ${t.message ?: "unknown error"}"
+                }
+                runOnUiThread {
+                    if (!isFinishing) engineStatus.text = message
+                }
+            }.start()
+        }
+
+        val snapshotsState = dialog.findViewById<TextView>(R.id.snapshots_state)
+        val snapshotBuild = UpdateChecker.isSnapshotBuild(this)
+        fun renderSnapshots() {
+            snapshotsState.text = when {
+                snapshotBuild -> "This build is a snapshot. Snapshots only."
+                prefs.snapshotsEnabled -> "On. You are offered snapshot builds."
+                else -> "Off. You are offered release builds only."
+            }
+        }
+        renderSnapshots()
+        dialog.findViewById<View>(R.id.snapshots_row).setOnClickListener {
+            if (snapshotBuild) {
+                toast("This build is already a snapshot.")
+                return@setOnClickListener
+            }
+            prefs.snapshotsEnabled = !prefs.snapshotsEnabled
+            renderSnapshots()
+        }
+
+        val cookiesState = dialog.findViewById<TextView>(R.id.cookies_state)
+        cookiesState.text = if (prefs.cookiesPath.isNotBlank()) {
+            prefs.cookiesLabel.ifBlank { "Cookies loaded." }
+        } else {
+            "None. Instagram, Vimeo and Reddit need one."
+        }
+        dialog.findViewById<View>(R.id.cookies_row).setOnClickListener {
+            pickCookies.launch(arrayOf("text/plain", "application/octet-stream", "*/*"))
+            dialog.dismiss()
+        }
+        dialog.findViewById<View>(R.id.sites_row).setOnClickListener { showSites() }
+
+        dialog.findViewById<View>(R.id.check_updates_row).setOnClickListener {
+            val status = dialog.findViewById<TextView>(R.id.update_check_status)
+            status.text = "Checking…"
+            Thread {
+                val (release, message) = UpdateChecker.check(this, prefs)
+                runOnUiThread {
+                    status.text = message
+                    if (release != null) {
+                        pendingUpdate = release
+                        dialog.dismiss()
+                        checkForUpdates(true)
+                    }
+                }
+            }.start()
+        }
+
+        dialog.findViewById<View>(R.id.settings_cancel).setOnClickListener { dialog.dismiss() }
+        dialog.findViewById<View>(R.id.settings_save).setOnClickListener {
+            prefs.audioFormat = formats[formatSpinner.selectedItemPosition]
+            prefs.audioQuality = qualities[qualitySpinner.selectedItemPosition]
+            prefs.videoQuality = resolutions[resolutionSpinner.selectedItemPosition]
+            dialog.dismiss()
+            renderMode()
+            refresh()
+        }
+        return dialog
+    }
+
+    private fun labelAdapter(values: List<String>): ArrayAdapter<String> =
+        object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, values) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val view = super.getView(position, convertView, parent) as TextView
+                view.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                view.textSize = 14f
+                view.setPadding(8, 26, 8, 26)
+                return view
+            }
+
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val view = super.getDropDownView(position, convertView, parent) as TextView
+                view.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                view.textSize = 14f
+                view.setPadding(24, 30, 24, 30)
+                return view
+            }
+        }
+
+    private fun checkForUpdates(announce: Boolean) {
+        Thread {
+            val (release, message) = UpdateChecker.check(this, prefs)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                pendingUpdate = release
+                val row = findViewById<View>(R.id.update_row)
+                if (release != null) {
+                    row.visibility = View.VISIBLE
+                    findViewById<TextView>(R.id.update_title).text = "Yank ${release.version} is ready"
+                    findViewById<TextView>(R.id.update_note).text =
+                        "Tap install, then confirm once in Android's own prompt."
+                } else {
+                    row.visibility = View.GONE
+                }
+                if (announce) toast(message)
+            }
+        }.start()
+    }
+
+    private fun skipUpdate() {
+        val release = pendingUpdate ?: return
+        prefs.skippedVersion = release.version
+        pendingUpdate = null
+        findViewById<View>(R.id.update_row).visibility = View.GONE
+        toast("Yank ${release.version} will not be offered again.")
+    }
+
+    private fun installUpdate() {
+        val release = pendingUpdate ?: return
+        toast("Downloading the update…")
+        Thread {
+            val file = UpdateChecker.download(this, release)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (file == null) {
+                    toast("The update could not be downloaded.")
+                    return@runOnUiThread
+                }
+                val opened = UpdateChecker.install(this, file)
+                if (!opened) toast("Allow Yank to install apps, then tap install again.")
+            }
+        }.start()
+    }
+
+    private fun openEntry(entry: HistoryEntry) {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(entry.uri), entry.mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            toast("No app on this phone can open that file type.")
+        }
+    }
+
+    private fun toggleTheme() {
+        prefs.darkTheme = !prefs.darkTheme
+        AppCompatDelegate.setDefaultNightMode(
+            if (prefs.darkTheme) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+        )
+        recreate()
+    }
+
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 91)
+        }
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val shared = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        val links = Links.extract(shared)
+        if (links.isEmpty()) return
+        val current = linksInput.text.toString().trim()
+        linksInput.setText(if (current.isEmpty()) links.joinToString("\n") else "$current\n${links.joinToString("\n")}")
+        showPage(0)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        EngineBus.listeners.add(refreshListener)
+        refresh()
+    }
+
+    override fun onPause() {
+        EngineBus.listeners.remove(refreshListener)
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) checkClipboard()
+    }
+
+    /**
+     * Android only lets the app that has focus read the clipboard, so this runs
+     * every time Yank comes back to the front rather than in the background.
+     */
+    private fun checkClipboard() {
+        val manager = getSystemService(ClipboardManager::class.java) ?: return
+        if (!manager.hasPrimaryClip()) return
+        val text = manager.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() ?: return
+        val link = Links.extract(text).firstOrNull() ?: return
+        val known = Engine.snapshot().any { it.url == link } || linksInput.text.toString().contains(link)
+        if (known) {
+            clipboardRow.visibility = View.GONE
+            return
+        }
+        pendingClipboard = link
+        clipboardText.text = link
+        clipboardRow.visibility = View.VISIBLE
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+}

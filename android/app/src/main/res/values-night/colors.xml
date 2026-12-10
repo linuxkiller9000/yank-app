@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="canvas">#1C1C1E</color>
+    <color name="card">#2C2C2E</color>
+    <color name="field">#3A3A3C</color>
+    <color name="hairline">#3A3A3C</color>
+    <color name="text_primary">#F2F2F7</color>
+    <color name="text_secondary">#AEAEB2</color>
+    <color name="accent">#0A84FF</color>
+    <color name="accent_soft">#12304F</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="success">#34C759</color>
+    <color name="success_bg">#263B2B</color>
+    <color name="warning">#FF9F0A</color>
+    <color name="warning_bg">#45321F</color>
+    <color name="brand_teal">#103F46</color>
+    <color name="mint">#41D6C3</color>
+    <color name="mint_soft">#15322F</color>
+    <color name="scrim">#66000000</color>
+</resources>
