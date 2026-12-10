@@ -55,14 +55,79 @@ object Engine {
     /** Ask the site what it has, once, before anything is queued. */
     private val probeCache = HashMap<String, Pair<Long, List<Choice>>>()
 
-    fun probe(url: String): List<Choice> {
+    fun probe(url: String, context: Context? = null): List<Choice> {
         synchronized(lock) {
             val hit = probeCache[url]
             if (hit != null && System.currentTimeMillis() - hit.first < 15 * 60 * 1000L) return hit.second
         }
+        // A link read before, even in an earlier session, opens the sheet immediately.
+        if (context != null) {
+            val saved = readProbeCache(context, url)
+            if (saved != null) {
+                synchronized(lock) { probeCache[url] = System.currentTimeMillis() to saved }
+                return saved
+            }
+        }
         val fresh = probeUncached(url)
         synchronized(lock) { probeCache[url] = System.currentTimeMillis() to fresh }
+        if (context != null && fresh.isNotEmpty()) writeProbeCache(context, url, fresh)
         return fresh
+    }
+
+    private const val PROBE_TTL_MS = 12 * 60 * 60 * 1000L
+    private const val PROBE_KEEP_MS = 7 * 24 * 60 * 60 * 1000L
+
+    private fun probeFile(context: Context, url: String): File {
+        val dir = File(context.cacheDir, "probe").apply { mkdirs() }
+        val name = java.security.MessageDigest.getInstance("SHA-1")
+            .digest(url.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return File(dir, "$name.json")
+    }
+
+    private fun readProbeCache(context: Context, url: String): List<Choice>? = runCatching {
+        val file = probeFile(context, url)
+        if (!file.isFile) return null
+        if (System.currentTimeMillis() - file.lastModified() > PROBE_TTL_MS) {
+            if (System.currentTimeMillis() - file.lastModified() > PROBE_KEEP_MS) file.delete()
+            return null
+        }
+        val json = JSONObject(file.readText())
+        val array = json.optJSONArray("choices") ?: return null
+        val list = mutableListOf<Choice>()
+        for (i in 0 until array.length()) {
+            val o = array.optJSONObject(i) ?: continue
+            list.add(
+                Choice(
+                    label = o.optString("label"),
+                    detail = o.optString("detail"),
+                    formatSelector = o.optString("selector"),
+                    mode = if (o.optString("mode") == "VIDEO") Mode.VIDEO else Mode.AUDIO,
+                    sizeBytes = o.optLong("size", 0L).takeIf { it > 0 }
+                )
+            )
+        }
+        list.ifEmpty { null }
+    }.getOrNull()
+
+    private fun writeProbeCache(context: Context, url: String, choices: List<Choice>) = runCatching {
+        val array = org.json.JSONArray()
+        choices.forEach { c ->
+            array.put(
+                JSONObject()
+                    .put("label", c.label)
+                    .put("detail", c.detail)
+                    .put("selector", c.formatSelector)
+                    .put("mode", c.mode.name)
+                    .put("size", c.sizeBytes ?: 0L)
+            )
+        }
+        val dir = File(context.cacheDir, "probe").apply { mkdirs() }
+        // Keep the folder from growing without bound.
+        dir.listFiles()?.forEach { f ->
+            if (System.currentTimeMillis() - f.lastModified() > PROBE_KEEP_MS) f.delete()
+        }
+        probeFile(context, url).writeText(JSONObject().put("ts", System.currentTimeMillis()).put("choices", array).toString())
     }
 
     private fun probeUncached(url: String): List<Choice> {

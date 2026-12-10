@@ -321,7 +321,7 @@ class MainActivity : AppCompatActivity() {
         readText.text = "Reading the link…"
         Thread {
             val choices = try {
-                Engine.probe(link)
+                Engine.probe(link, this@MainActivity)
             } catch (t: Throwable) {
                 emptyList<Engine.Choice>()
             }
