@@ -65,6 +65,8 @@ class MainActivity : AppCompatActivity() {
 
     private val refreshListener: () -> Unit = { refresh() }
 
+    private val updateListener: () -> Unit = { renderUpdate() }
+
     private val pickCookies = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importCookies(uri)
     }
@@ -88,6 +90,8 @@ class MainActivity : AppCompatActivity() {
         showPage(0)
         handleIntent(intent)
         refresh()
+        UpdateBus.listeners.add(updateListener)
+        renderUpdate()
         checkForUpdates(false)
     }
 
@@ -546,48 +550,139 @@ class MainActivity : AppCompatActivity() {
         }
 
     private fun checkForUpdates(announce: Boolean) {
+        if (UpdateBus.state == UpdateBus.State.DOWNLOADING || UpdateBus.state == UpdateBus.State.VERIFYING) {
+            if (announce) toast("An update is already downloading.")
+            return
+        }
+        UpdateBus.publish(UpdateBus.State.CHECKING, "Checking for updates…", 0, 0, 0)
         Thread {
             val (release, message) = UpdateChecker.check(this, prefs)
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
-                pendingUpdate = release
-                val row = findViewById<View>(R.id.update_row)
                 if (release != null) {
-                    row.visibility = View.VISIBLE
-                    findViewById<TextView>(R.id.update_title).text = "Yank ${release.version} is ready"
-                    findViewById<TextView>(R.id.update_note).text =
-                        "Tap install, then confirm once in Android's own prompt."
+                    pendingUpdate = release
+                    UpdateBus.release = release
+                    UpdateBus.publish(UpdateBus.State.FOUND, message, 0, 0, release.sizeBytes)
                 } else {
-                    row.visibility = View.GONE
+                    UpdateBus.publish(UpdateBus.State.IDLE, message, 0, 0, 0)
                 }
                 if (announce) toast(message)
             }
         }.start()
     }
 
+    /** Every update state draws something. Nothing about this is silent. */
+    private fun renderUpdate() {
+        val row = findViewById<View>(R.id.update_row) ?: return
+        val title = findViewById<TextView>(R.id.update_title)
+        val note = findViewById<TextView>(R.id.update_note)
+        val bar = findViewById<ProgressBar>(R.id.update_progress)
+        val install = findViewById<TextView>(R.id.update_install)
+        val skip = findViewById<TextView>(R.id.update_skip)
+        val release = UpdateBus.release
+
+        when (UpdateBus.state) {
+            UpdateBus.State.IDLE -> {
+                row.visibility = View.GONE
+                bar.visibility = View.GONE
+            }
+            UpdateBus.State.CHECKING -> {
+                row.visibility = View.VISIBLE
+                title.text = "Checking for updates"
+                note.text = "Asking the release feed…"
+                bar.visibility = View.GONE
+                install.visibility = View.GONE
+                skip.visibility = View.GONE
+            }
+            UpdateBus.State.FOUND -> {
+                row.visibility = View.VISIBLE
+                title.text = "Yank ${release?.version} is available"
+                note.text = buildString {
+                    if (release != null && release.sizeBytes > 0) {
+                        append(Media.humanSize(release.sizeBytes))
+                        append(" · ")
+                    }
+                    append("You are on ${UpdateChecker.currentVersion(this@MainActivity)}")
+                }
+                bar.visibility = View.GONE
+                install.visibility = View.VISIBLE
+                install.text = "Install"
+                skip.visibility = View.VISIBLE
+            }
+            UpdateBus.State.DOWNLOADING -> {
+                row.visibility = View.VISIBLE
+                title.text = "Downloading Yank ${release?.version}"
+                note.text = if (UpdateBus.total > 0) {
+                    "${Media.humanSize(UpdateBus.bytes)} of ${Media.humanSize(UpdateBus.total)} · ${UpdateBus.progress}%"
+                } else {
+                    "${Media.humanSize(UpdateBus.bytes)} so far"
+                }
+                bar.visibility = View.VISIBLE
+                bar.progress = UpdateBus.progress
+                install.visibility = View.GONE
+                skip.visibility = View.GONE
+            }
+            UpdateBus.State.VERIFYING -> {
+                row.visibility = View.VISIBLE
+                title.text = "Checking the download"
+                note.text = "Making sure it is Yank and signed with the same key…"
+                bar.visibility = View.VISIBLE
+                bar.progress = 100
+                install.visibility = View.GONE
+                skip.visibility = View.GONE
+            }
+            UpdateBus.State.READY -> {
+                row.visibility = View.VISIBLE
+                title.text = "Yank ${release?.version} is ready to install"
+                note.text = "${Media.humanSize(UpdateBus.bytes)} · Android asks you to confirm once"
+                bar.visibility = View.VISIBLE
+                bar.progress = 100
+                install.visibility = View.VISIBLE
+                install.text = "Install"
+                skip.visibility = View.GONE
+            }
+            UpdateBus.State.FAILED -> {
+                row.visibility = View.VISIBLE
+                title.text = "The update did not go through"
+                note.text = UpdateBus.message
+                bar.visibility = View.GONE
+                install.visibility = View.VISIBLE
+                install.text = "Retry"
+                skip.visibility = View.GONE
+            }
+        }
+    }
+
     private fun skipUpdate() {
-        val release = pendingUpdate ?: return
+        val release = UpdateBus.release ?: pendingUpdate ?: return
         prefs.skippedVersion = release.version
         pendingUpdate = null
-        findViewById<View>(R.id.update_row).visibility = View.GONE
+        UpdateBus.reset()
         toast("Yank ${release.version} will not be offered again.")
     }
 
     private fun installUpdate() {
-        val release = pendingUpdate ?: return
-        toast("Downloading the update…")
-        Thread {
-            val file = UpdateChecker.download(this, release)
-            runOnUiThread {
-                if (isFinishing) return@runOnUiThread
-                if (file == null) {
-                    toast("The update could not be downloaded.")
-                    return@runOnUiThread
+        when (UpdateBus.state) {
+            UpdateBus.State.READY -> {
+                val file = UpdateBus.file
+                if (file == null || !file.isFile) {
+                    UpdateBus.publish(UpdateBus.State.FAILED, "The downloaded file is gone. Tap retry.")
+                    return
                 }
                 val opened = UpdateChecker.install(this, file)
                 if (!opened) toast("Allow Yank to install apps, then tap install again.")
             }
-        }.start()
+            UpdateBus.State.FAILED, UpdateBus.State.FOUND -> {
+                val release = UpdateBus.release ?: pendingUpdate
+                if (release == null) {
+                    checkForUpdates(true)
+                    return
+                }
+                pendingUpdate = release
+                UpdateService.start(this, release)
+            }
+            else -> Unit
+        }
     }
 
     private fun openEntry(entry: HistoryEntry) {

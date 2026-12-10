@@ -349,6 +349,16 @@
                     android:text="Android asks you to confirm the install once."
                     android:textSize="11.5sp"
                     android:textColor="@color/text_secondary" />
+
+                <ProgressBar
+                    android:id="@+id/update_progress"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="4dp"
+                    android:layout_marginTop="8dp"
+                    android:max="100"
+                    android:progressTint="@color/accent"
+                    android:visibility="gone" />
             </LinearLayout>
 
             <TextView

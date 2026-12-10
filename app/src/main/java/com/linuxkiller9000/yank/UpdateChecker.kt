@@ -27,7 +27,9 @@ object UpdateChecker {
         val version: String,
         val apkUrl: String,
         val notes: String,
-        val prerelease: Boolean
+        val prerelease: Boolean,
+        val sizeBytes: Long = 0L,
+        val apkName: String = ""
     )
 
     fun currentVersion(context: Context): String = try {
@@ -86,17 +88,33 @@ object UpdateChecker {
                 val version = json.optString("tag_name").trim().removePrefix("v").removePrefix("V")
                 if (version.isEmpty()) continue
                 val apk = apkFrom(json) ?: continue
+                val (size, name) = sizeFrom(json)
                 releases.add(
                     Release(
                         version = version,
                         apkUrl = apk,
                         notes = json.optString("body"),
-                        prerelease = json.optBoolean("prerelease", false)
+                        prerelease = json.optBoolean("prerelease", false),
+                        sizeBytes = size,
+                        apkName = name
                     )
                 )
             }
             releases
         }.getOrNull()
+    }
+
+    private fun sizeFrom(json: JSONObject): Pair<Long, String> {
+        val assets = json.optJSONArray("assets") ?: return 0L to ""
+        var best: Pair<Long, String> = 0L to ""
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            val name = asset.optString("name")
+            if (!name.endsWith(".apk", ignoreCase = true)) continue
+            val size = asset.optLong("size", 0L)
+            if (best.first == 0L || name.contains("arm64", ignoreCase = true)) best = size to name
+        }
+        return best
     }
 
     private fun apkFrom(json: JSONObject): String? {
@@ -149,7 +167,32 @@ object UpdateChecker {
         }
     }
 
-    fun download(context: Context, release: Release): File? {
+    /**
+     * Check that what landed on disk is really this app: same package name, same
+     * signing certificate as the copy already installed, and the size the release
+     * said it would be. Returns null when it is good, or a reason when it is not.
+     */
+    fun verify(context: Context, file: File, release: Release): String? {
+        if (!file.isFile || file.length() == 0L) return "The download was empty."
+        if (release.sizeBytes > 0 && file.length() != release.sizeBytes) {
+            return "The file is the wrong size (${file.length()} bytes, expected ${release.sizeBytes})."
+        }
+        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        val archive = context.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+            ?: return "That file is not a readable Android app."
+        if (archive.packageName != context.packageName) {
+            return "That file is a different app (${archive.packageName})."
+        }
+        val mine = context.packageManager.getPackageInfo(context.packageName, flags)
+        fun certs(info: android.content.pm.PackageInfo): Set<String> {
+            val signers = info.signingInfo ?: return emptySet()
+            val array = if (signers.hasMultipleSigners()) signers.apkContentsSigners else signers.signingCertificateHistory
+            return array.map { it.toCharsString().hashCode().toString() + it.hashCode() }.toSet()
+        }
+        return if (certs(archive) == certs(mine)) null else "That file is not signed with Yank's key."
+    }
+
+    fun download(context: Context, release: Release, onProgress: (Long, Long) -> Unit = { _, _ -> }): File? {
         var connection: HttpURLConnection? = null
         return try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -160,9 +203,23 @@ object UpdateChecker {
                 instanceFollowRedirects = true
             }
             if (connection.responseCode !in 200..299) return null
-            connection.inputStream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+            val total = if (release.sizeBytes > 0) release.sizeBytes else connection.contentLengthLong
+            var done = 0L
+            connection.inputStream.use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        done += read
+                        onProgress(done, total)
+                    }
+                }
+            }
             target
         } catch (t: Throwable) {
+            runCatching { File(context.cacheDir, "updates").listFiles()?.forEach { it.delete() } }
             null
         } finally {
             connection?.disconnect()
