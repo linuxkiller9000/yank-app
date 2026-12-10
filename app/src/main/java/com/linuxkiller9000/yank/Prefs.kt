@@ -13,7 +13,7 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putString("mode", if (value == Engine.Mode.VIDEO) "video" else "audio").apply()
 
     var audioFormat: String
-        get() = sp.getString("audio_format", "mp3") ?: "mp3"
+        get() = sp.getString("audio_format", "m4a") ?: "m4a"
         set(value) = sp.edit().putString("audio_format", value).apply()
 
     var audioQuality: String

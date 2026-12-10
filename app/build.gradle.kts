@@ -11,8 +11,8 @@ android {
         applicationId = "com.linuxkiller9000.yank"
         minSdk = 29
         targetSdk = 34
-        versionCode = 21
-        versionName = "0.4.3"
+        versionCode = 22
+        versionName = "0.5.0"
     }
 
     splits {
@@ -83,9 +83,9 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
 
-    // No youtubedl-android dependency: the four small executables it shipped are
-    // vendored in app/src/main/jniLibs (GPL-3.0, credited in the README), and the
-    // engine itself is downloaded at first run instead of living in the APK.
+    // NewPipe Extractor (GPL-3.0, credited in the README): pure Java extraction for
+    // YouTube and SoundCloud. No CPython, no ffmpeg, no unpacked engine.
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.12.2")
@@ -95,7 +95,6 @@ dependencies {
 // Lets the unpack test run against the real published engine pack when its path
 // is supplied, so the file we ship is opened in a test before it reaches a phone.
 tasks.withType<Test>().configureEach {
-    System.getenv("YANK_ENGINE_PACK")?.let { environment("YANK_ENGINE_PACK", it) }
     // Delta patches are checked against the real APK pair that was published.
     listOf("YANK_PATCH_OLD", "YANK_PATCH_NEW", "YANK_PATCH_FILE").forEach { name ->
         System.getenv(name)?.let { environment(name, it) }

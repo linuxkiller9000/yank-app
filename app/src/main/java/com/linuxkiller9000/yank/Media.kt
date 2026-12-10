@@ -45,6 +45,34 @@ object Media {
     }
 
     /**
+     * A subtitle file next to the video, in the same folder. Android has no
+     * muxer-side subtitle track we can write, so it stays a separate file and the
+     * row says so.
+     */
+    fun publishText(context: Context, file: File, folder: String): Uri? {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeFor(file.name))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return null
+        val written = runCatching {
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } != null
+        }.getOrDefault(false)
+        if (!written) {
+            runCatching { resolver.delete(uri, null, null) }
+            return null
+        }
+        values.clear()
+        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        runCatching { resolver.update(uri, values, null, null) }
+        return uri
+    }
+
+    /**
      * The phone's own decoder is the judge: if it cannot read a duration and a
      * video track out of the file, the file is not worth publishing, whatever
      * yt-dlp thought. This is what stops a still-frame video reaching the gallery.

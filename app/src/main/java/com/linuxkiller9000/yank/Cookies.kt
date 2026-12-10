@@ -83,6 +83,27 @@ object Cookies {
         return rows.size
     }
 
+    /**
+     * The same sign-in as one Cookie header, for the native extractor: it asks the
+     * site with the browser's own cookies instead of a cookies.txt file.
+     */
+    fun headerFor(context: Context, url: String): String? {
+        val manager = CookieManager.getInstance()
+        val host = Links.host(url)
+        if (host.isEmpty()) return null
+        val merged = LinkedHashMap<String, String>()
+        listOf(url, "https://$host/", "https://www.$host/", "https://m.$host/").forEach { candidate ->
+            val raw = runCatching { manager.getCookie(candidate) }.getOrNull() ?: return@forEach
+            raw.split(";").forEach { piece ->
+                val trimmed = piece.trim()
+                val eq = trimmed.indexOf('=')
+                if (eq > 0) merged[trimmed.substring(0, eq).trim()] = trimmed.substring(eq + 1).trim()
+            }
+        }
+        if (merged.isEmpty()) return null
+        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
     fun forget(context: Context, prefs: Prefs) {
         File(context.filesDir, "cookies.txt").delete()
         prefs.cookiesPath = ""

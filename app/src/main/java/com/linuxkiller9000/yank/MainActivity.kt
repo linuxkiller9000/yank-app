@@ -103,7 +103,6 @@ class MainActivity : AppCompatActivity() {
         restoreReadyUpdate()
         renderUpdate()
         EngineUpdater.listeners.add(engineListener)
-        EnginePack.listeners.add(engineListener)
         renderEngine()
         checkForUpdates(false)
     }
@@ -125,8 +124,8 @@ class MainActivity : AppCompatActivity() {
         engineProgress = findViewById(R.id.engine_progress)
         engineAction = findViewById(R.id.engine_action)
         engineRow.setOnClickListener {
-            if (!EnginePack.isReady(this)) {
-                EnginePack.ensure(this)
+            if (!YankApp.ready) {
+                startEngine()
                 return@setOnClickListener
             }
             if (EngineUpdater.state.phase == EngineUpdater.Phase.FAILED ||
@@ -197,7 +196,7 @@ class MainActivity : AppCompatActivity() {
         modeAudio.setTextColor(if (audio) active else idle)
         modeVideo.setTextColor(if (audio) idle else active)
         modeChip.text = if (audio) {
-            "${prefs.audioFormat.uppercase()} · ${if (prefs.audioQuality == "best") "BEST" else prefs.audioQuality + " KBPS"}"
+            "M4A (AAC) · best the site offers"
         } else {
             "MP4 · ${if (prefs.videoQuality == "best") "BEST" else prefs.videoQuality + "P"}"
         }
@@ -220,23 +219,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderEngine() {
-        // Until the engine pack is here, that is the row's job: it is the one
-        // download standing between the app and a working download.
-        val pack = EnginePack.state
-        if (!EnginePack.isReady(this) && pack.phase != EnginePack.Phase.UNKNOWN) {
+        // The engine library starts itself; the row only reports whether it came up.
+        if (!YankApp.ready) {
             engineRow.visibility = View.VISIBLE
-            engineText.text = when (pack.phase) {
-                EnginePack.Phase.DOWNLOADING ->
-                    if (pack.total > 0) "Media engine ${pack.progress}% · ${Media.humanSize(pack.bytes)} of ${Media.humanSize(pack.total)}"
-                    else "Downloading the media engine…"
-                EnginePack.Phase.UNPACKING -> "Unpacking the media engine…"
-                EnginePack.Phase.FAILED -> pack.text
-                else -> pack.text.ifBlank { "Media engine" }
-            }
-            val busy = pack.phase == EnginePack.Phase.DOWNLOADING || pack.phase == EnginePack.Phase.UNPACKING
-            engineProgress.visibility = if (busy) View.VISIBLE else View.GONE
-            engineAction.visibility = if (busy) View.GONE else View.VISIBLE
-            engineAction.text = if (pack.phase == EnginePack.Phase.FAILED) "Retry" else "Check again"
+            val error = YankApp.initError
+            engineText.text = error ?: "Starting the download engine…"
+            engineProgress.visibility = if (error == null) View.VISIBLE else View.GONE
+            engineAction.visibility = if (error == null) View.GONE else View.VISIBLE
+            engineAction.text = "Retry"
             return
         }
         val state = EngineUpdater.state
@@ -546,7 +536,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         }
 
-        val formats = listOf("mp3", "m4a", "opus", "flac")
+        val formats = listOf("m4a")
         val qualities = listOf("best", "320", "256", "192", "128")
         val resolutions = listOf("best", "2160", "1440", "1080", "720", "480", "360")
 
@@ -1011,6 +1001,24 @@ class MainActivity : AppCompatActivity() {
         pendingClipboard = link
         clipboardText.text = link
         clipboardRow.visibility = View.VISIBLE
+    }
+
+    private fun startEngine() {
+        engineText.text = "Starting the download engine…"
+        engineAction.visibility = View.GONE
+        engineProgress.visibility = View.VISIBLE
+        Thread {
+            try {
+                Runner.init(this)
+                YankApp.engineVersion = Runner.version()
+                YankApp.initError = null
+                YankApp.ready = true
+            } catch (t: Throwable) {
+                YankApp.ready = false
+                YankApp.initError = Runner.lastError() ?: (t.message ?: "unknown error")
+            }
+            runOnUiThread { if (!isFinishing) renderEngine() }
+        }.start()
     }
 
     private fun toast(message: String) {

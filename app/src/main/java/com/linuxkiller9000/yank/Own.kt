@@ -1,0 +1,373 @@
+package com.linuxkiller9000.yank
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The sites NewPipe Extractor does not cover. Each one is a small reader of the
+ * public page the site already serves to a browser: no python, no yt-dlp, no
+ * external binary. When a site changes its page, only that one reader breaks, and
+ * it says so instead of pretending.
+ */
+object Own {
+
+    private val tiktokHosts = listOf("tiktok.com", "vm.tiktok.com", "vt.tiktok.com")
+    private val xHosts = listOf("x.com", "twitter.com", "t.co")
+    private val instagramHosts = listOf("instagram.com", "instagr.am")
+    private val facebookHosts = listOf("facebook.com", "fb.watch", "m.facebook.com", "fb.com")
+
+    fun handles(url: String): Boolean {
+        val host = Links.host(url)
+        if (host.isEmpty()) return false
+        val all = tiktokHosts + xHosts + instagramHosts + facebookHosts
+        return all.any { host == it || host.endsWith(".$it") }
+    }
+
+    fun info(url: String): MediaInfo {
+        val host = Links.host(url)
+        return when {
+            matches(host, tiktokHosts) -> tiktok(url)
+            matches(host, xHosts) -> x(url)
+            matches(host, instagramHosts) -> instagram(url)
+            matches(host, facebookHosts) -> facebook(url)
+            else -> throw NotAvailable("This link is not from a site Yank can read yet.")
+        }
+    }
+
+    private fun matches(host: String, hosts: List<String>) = hosts.any { host == it || host.endsWith(".$it") }
+
+    private fun cookies(url: String): String? =
+        Sources.cookieFor?.invoke(url)?.takeIf { it.isNotBlank() }
+
+    private fun headers(url: String, userAgent: String = Net.MOBILE_UA): MutableMap<String, String> {
+        val map = mutableMapOf(
+            "User-Agent" to userAgent,
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "en-US,en;q=0.9"
+        )
+        cookies(url)?.let { map["Cookie"] = it }
+        return map
+    }
+
+    // ---- TikTok ---------------------------------------------------------------
+
+    private fun tiktok(url: String): MediaInfo {
+        val reply = Net.get(url, headers(url), 25000)
+        if (reply.code !in 200..299) {
+            throw NotAvailable("TikTok answered HTTP ${reply.code}. Try again in a moment.")
+        }
+        val html = reply.body
+
+        val scope = runCatching {
+            val json = scriptJson(html, "__UNIVERSAL_DATA_FOR_REHYDRATION__")
+            JSONObject(json).getJSONObject("__DEFAULT_SCOPE__")
+        }.getOrNull()
+
+        val detail = scope?.optJSONObject("webapp.video-detail")
+        val item = detail?.optJSONObject("itemInfo")?.optJSONObject("itemStruct")
+        if (detail != null && detail.has("statusCode") && item == null) {
+            val message = detail.optString("statusMsg").ifBlank { "TikTok would not serve this post" }
+            throw NotAvailable(message)
+        }
+
+        val video = item?.optJSONObject("video")
+        val title = item?.optString("desc").orEmpty().ifBlank { meta(html, "og:title") ?: "TikTok video" }
+        val duration = (video?.optInt("duration") ?: 0).toLong()
+
+        val candidates = mutableListOf<MediaStream>()
+        video?.optString("playAddr")?.takeIf { it.startsWith("http") }?.let {
+            candidates.add(MediaStream(unescape(it), MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
+        }
+        video?.optString("downloadAddr")?.takeIf { it.startsWith("http") }?.let {
+            candidates.add(MediaStream(unescape(it), MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
+        }
+        video?.optJSONArray("bitrateInfo")?.let { info ->
+            for (i in 0 until info.length()) {
+                val entry = info.optJSONObject(i) ?: continue
+                val play = entry.optJSONObject("PlayAddr") ?: continue
+                val list = play.optJSONArray("UrlList") ?: continue
+                val first = if (list.length() > 0) list.optString(0) else continue
+                if (!first.startsWith("http")) continue
+                candidates.add(
+                    MediaStream(
+                        unescape(first),
+                        MediaStream.Kind.MUXED,
+                        0,
+                        "avc",
+                        "mp4",
+                        entry.optInt("Bitrate") / 1000,
+                        null
+                    )
+                )
+            }
+        }
+        if (candidates.isEmpty()) {
+            regexFirst(html, """"playAddr":"(.*?)"""")?.let {
+                candidates.add(MediaStream(unescape(it), MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw NotAvailable("TikTok did not put a video file in this page. It may need a fresh link.")
+        }
+
+        val best = candidates.filter { it.url.isNotBlank() }.maxByOrNull { it.bitrateKbps }
+            ?: throw NotAvailable("TikTok did not put a video file in this page.")
+        return MediaInfo(
+            title = title,
+            uploader = item?.optJSONObject("author")?.optString("uniqueId").orEmpty(),
+            durationSec = duration,
+            streams = listOf(best),
+            subtitles = emptyList(),
+            site = "TikTok"
+        )
+    }
+
+    // ---- X --------------------------------------------------------------------
+
+    private fun x(url: String): MediaInfo {
+        val id = Regex("""/status(?:es)?/(\d+)""").find(url)?.groupValues?.get(1)
+            ?: throw NotAvailable("That X link does not point at a single post.")
+
+        val syndication = runCatching {
+            Net.get(
+                "https://cdn.syndication.twimg.com/tweet-result?id=$id&lang=en&token=a",
+                mapOf("User-Agent" to Net.DESKTOP_UA, "Accept" to "application/json"),
+                20000
+            )
+        }.getOrNull()
+
+        val streams = mutableListOf<MediaStream>()
+        var title = "X post"
+
+        if (syndication != null && syndication.code in 200..299) {
+            val json = runCatching { JSONObject(syndication.body) }.getOrNull()
+            title = json?.optString("text").orEmpty().lineSequence().firstOrNull()?.take(120) ?: title
+            val media = json?.optJSONArray("mediaDetails")
+            collectXVariants(media, streams)
+        }
+
+        if (streams.isEmpty()) {
+            val page = runCatching { Net.get(url, headers(url, Net.DESKTOP_UA), 25000) }.getOrNull()
+            val html = page?.body.orEmpty()
+            Regex("""https://video\.twimg\.com/[^"'\\\s]+?\.mp4""").findAll(html).forEach { match ->
+                streams.add(MediaStream(unescape(match.value), MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
+            }
+            if (title == "X post") {
+                title = meta(html, "og:title") ?: title
+            }
+        }
+
+        if (streams.isEmpty()) {
+            throw NotAvailable("That X post has no video, or X would not show it without signing in.")
+        }
+        return MediaInfo(
+            title = title.ifBlank { "X post" },
+            uploader = "",
+            durationSec = 0,
+            streams = streams.distinctBy { it.url },
+            subtitles = emptyList(),
+            site = "X"
+        )
+    }
+
+    private fun collectXVariants(media: JSONArray?, into: MutableList<MediaStream>) {
+        if (media == null) return
+        for (i in 0 until media.length()) {
+            val entry = media.optJSONObject(i) ?: continue
+            val info = entry.optJSONObject("video_info") ?: continue
+            val variants = info.optJSONArray("variants") ?: continue
+            for (j in 0 until variants.length()) {
+                val variant = variants.optJSONObject(j) ?: continue
+                val type = variant.optString("content_type")
+                val link = variant.optString("url")
+                if (!type.contains("mp4") || !link.startsWith("http")) continue
+                into.add(
+                    MediaStream(
+                        link,
+                        MediaStream.Kind.MUXED,
+                        0,
+                        "avc",
+                        "mp4",
+                        variant.optInt("bitrate") / 1000,
+                        null
+                    )
+                )
+            }
+        }
+    }
+
+    // ---- Instagram -------------------------------------------------------------
+
+    private fun instagram(url: String): MediaInfo {
+        val code = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
+            ?: throw NotAvailable("That Instagram link does not point at a single post.")
+
+        val cookie = cookies(url)
+        val page = runCatching {
+            Net.get(
+                "https://www.instagram.com/p/$code/",
+                headers(url, Net.DESKTOP_UA) + mapOf(
+                    "X-IG-App-ID" to "936619743392459",
+                    "Sec-Fetch-Mode" to "navigate"
+                ),
+                25000
+            )
+        }.getOrNull()
+
+        val html = page?.body.orEmpty()
+        val title = meta(html, "og:title") ?: "Instagram post"
+
+        val streams = mutableListOf<MediaStream>()
+        val video = regexFirst(html, """"video_url":"(.*?)"""") ?: meta(html, "og:video")
+        if (video != null && video.startsWith("http")) {
+            streams.add(MediaStream(unescape(video), MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
+        }
+        if (streams.isEmpty()) {
+            val mediaId = shortcodeToId(code)
+            if (mediaId != null) {
+                val api = runCatching {
+                    Net.get(
+                        "https://i.instagram.com/api/v1/media/$mediaId/info/",
+                        mapOf(
+                            "User-Agent" to "Instagram 219.0.0.12.117 Android (33/13; 420dpi; 1080x2400; samsung; SM-G991B; o1s; exynos2100; en_US; 339056359)",
+                            "X-IG-App-ID" to "936619743392459",
+                            "Accept" to "*/*"
+                        ) + (cookie?.let { mapOf("Cookie" to it) } ?: emptyMap()),
+                        20000
+                    )
+                }.getOrNull()
+                if (api != null && api.code in 200..299) {
+                    val items = runCatching {
+                        JSONObject(api.body).getJSONArray("items").optJSONObject(0)
+                    }.getOrNull()
+                    val versions = items?.optJSONArray("video_versions")
+                    if (versions != null && versions.length() > 0) {
+                        val first = versions.optJSONObject(0)
+                        val link = first?.optString("url").orEmpty()
+                        if (link.startsWith("http")) {
+                            streams.add(
+                                MediaStream(
+                                    link,
+                                    MediaStream.Kind.MUXED,
+                                    0,
+                                    "avc",
+                                    "mp4",
+                                    first?.optInt("bitrate")?.div(1000) ?: 0,
+                                    null
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (streams.isEmpty()) {
+            if (cookie == null) {
+                throw NotAvailable("Instagram wants you signed in for this post. Add Instagram under Preferences, then retry.")
+            }
+            throw NotAvailable("Instagram did not hand over a video for this post. It may be a photo post, or private.")
+        }
+
+        return MediaInfo(
+            title = title,
+            uploader = "",
+            durationSec = 0,
+            streams = streams,
+            subtitles = emptyList(),
+            site = "Instagram"
+        )
+    }
+
+    private fun shortcodeToId(code: String): String? {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        var value = 0L
+        for (character in code) {
+            val index = alphabet.indexOf(character)
+            if (index < 0) return null
+            value = value * 64 + index
+        }
+        return if (value > 0) value.toString() else null
+    }
+
+    // ---- Facebook --------------------------------------------------------------
+
+    private fun facebook(url: String): MediaInfo {
+        val attempts = listOf(
+            url,
+            url.replace("://www.facebook.com", "://mbasic.facebook.com")
+                .replace("://facebook.com", "://mbasic.facebook.com")
+        ).distinct()
+
+        var html = ""
+        for (attempt in attempts) {
+            val reply = runCatching { Net.get(attempt, headers(url, Net.DESKTOP_UA), 25000) }.getOrNull() ?: continue
+            if (reply.code !in 200..299) continue
+            html = reply.body
+            if (html.contains("playable_url") || html.contains("hd_src")) break
+        }
+
+        val patterns = listOf(
+            """"playable_url_quality_hd":"(.*?)"""",
+            """"playable_url":"(.*?)"""",
+            """hd_src:"(.*?)"""",
+            """sd_src:"(.*?)""""
+        )
+        val streams = mutableListOf<MediaStream>()
+        for (pattern in patterns) {
+            val found = regexFirst(html, pattern) ?: continue
+            val link = unescape(found)
+            if (!link.startsWith("http")) continue
+            if (streams.any { it.url == link }) continue
+            streams.add(MediaStream(link, MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
+        }
+
+        if (streams.isEmpty()) {
+            throw NotAvailable(
+                "Facebook did not put a video file in this page. A private or friends-only post needs you signed in under Preferences."
+            )
+        }
+        return MediaInfo(
+            title = meta(html, "og:title") ?: "Facebook video",
+            uploader = "",
+            durationSec = 0,
+            streams = streams,
+            subtitles = emptyList(),
+            site = "Facebook"
+        )
+    }
+
+    // ---- helpers ---------------------------------------------------------------
+
+    private fun scriptJson(html: String, id: String): String {
+        val marker = "id=\"$id\""
+        val start = html.indexOf(marker)
+        if (start < 0) throw NotAvailable("That page did not include the data Yank reads.")
+        val open = html.indexOf('>', start)
+        val close = html.indexOf("</script>", open)
+        if (open < 0 || close < 0) throw NotAvailable("That page did not include the data Yank reads.")
+        return html.substring(open + 1, close).trim()
+    }
+
+    private fun meta(html: String, property: String): String? {
+        val pattern = Regex(
+            """<meta[^>]+(?:property|name)=["']${Regex.escape(property)}["'][^>]+content=["']([^"']+)["']""",
+            RegexOption.IGNORE_CASE
+        )
+        val match = pattern.find(html) ?: return null
+        return unescape(match.groupValues[1])
+    }
+
+    private fun regexFirst(html: String, pattern: String): String? =
+        runCatching { Regex(pattern).find(html)?.groupValues?.get(1) }.getOrNull()
+
+    private fun unescape(text: String): String = text
+        .replace("\\u002F", "/")
+        .replace("\\u002f", "/")
+        .replace("\\u0026", "&")
+        .replace("\\u003D", "=")
+        .replace("\\u003d", "=")
+        .replace("\\u0025", "%")
+        .replace("\\/", "/")
+        .replace("&amp;", "&")
+}

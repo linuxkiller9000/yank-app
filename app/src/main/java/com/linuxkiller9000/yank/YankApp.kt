@@ -7,35 +7,15 @@ class YankApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        EnginePack.listeners.add {
-            if (EnginePack.state.phase == EnginePack.Phase.READY) markReady()
-        }
-        if (EnginePack.isReady(this)) {
-            markReady()
-        } else {
-            // Usable straight away: the queue says the engine is arriving, and
-            // nothing hangs waiting for it.
-            EnginePack.ensure(this)
-        }
-    }
-
-    private fun markReady() {
-        if (ready) return
-        Runner.configure(this, EnginePack.root(this))
-        if (!Runner.available()) {
-            initError = "The media engine files are missing."
-            return
-        }
-        // The pack is on disk; now prove the interpreter it holds can actually
-        // start. A file count says nothing about that.
+        // The engine library owns its own bootstrap; all we do is start it and
+        // report honestly whether it came up.
         Thread {
-            val (ok, detail) = Runner.selfCheck()
-            if (ok) {
-                engineVersion = detail
+            try {
+                Runner.init(this)
+                engineVersion = Runner.version()
                 ready = true
-            } else {
-                initError = detail
-                EnginePack.reportFailure(this, detail)
+            } catch (t: Throwable) {
+                initError = Runner.lastError() ?: (t.message ?: "unknown error")
             }
         }.start()
     }

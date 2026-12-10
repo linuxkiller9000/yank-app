@@ -1,0 +1,218 @@
+package com.linuxkiller9000.yank
+
+import android.content.Context
+import java.io.File
+
+/**
+ * Runs one download from a link to a finished file, natively: extract, fetch,
+ * join. No process is started, nothing is unpacked, and every stage is reported
+ * with real numbers.
+ */
+object Native {
+
+    /** Set by the queue's cancel button; each transfer checks it as it reads. */
+    @Volatile
+    var cancelRequested: Boolean = false
+
+    class Listener(
+        val onTitle: (String) -> Unit,
+        val onDetail: (String) -> Unit,
+        val onProgress: (Int) -> Unit
+    )
+
+    class Result(val file: File, val video: Boolean, val sidecars: List<File> = emptyList())
+
+    fun options(url: String, audioOnly: Boolean): List<Option> {
+        val target = resolveTarget(url) ?: throw NotAvailable("Could not work out which track that Spotify link is.")
+        return Sources.options(Sources.info(target), audioOnly)
+    }
+
+    /** Spotify is a catalogue, not a file host: find the same track on YouTube. */
+    private fun resolveTarget(url: String): String? {
+        if (!Links.isSpotify(url)) return url
+        val query = Links.spotifySearchQuery(url) ?: return null
+        return Sources.bestMatch(query)
+    }
+
+    fun run(
+        context: Context,
+        prefs: Prefs,
+        url: String,
+        wantVideo: Boolean,
+        selector: String?,
+        subtitles: String?,
+        tmp: File,
+        listener: Listener
+    ): Result {
+        cancelRequested = false
+        val target = resolveTarget(url)
+            ?: throw NotAvailable("Could not work out which track that Spotify link is.")
+        listener.onDetail(if (target != url) "Found it on YouTube. Reading the link…" else "Reading the link…")
+        val info = Sources.info(target)
+        listener.onTitle(info.title)
+        listener.onDetail("Choosing the best file…")
+
+        val cap = prefs.videoQuality.toIntOrNull() ?: 0
+        val plan = Sources.pick(info, selector, wantVideo, cap)
+        val name = safeName(info.title)
+        val headers = mediaHeaders(target)
+
+        if (plan.muxed != null) {
+            val out = File(tmp, "$name.${plan.muxed.ext}")
+            transfer(
+                plan.muxed,
+                headers,
+                out,
+                listener,
+                if (wantVideo) "Downloading video" else "Downloading",
+                from = 0,
+                to = 99
+            )
+            return Result(out, wantVideo)
+        }
+
+        if (!wantVideo) {
+            val audio = plan.audio ?: throw NotAvailable("This link has no audio stream Yank can fetch.")
+            val out = File(tmp, "$name.${audio.ext}")
+            transfer(audio, headers, out, listener, "Downloading", from = 0, to = 99)
+            return Result(out, false)
+        }
+
+        val video = plan.video ?: throw NotAvailable("This link has no video stream Yank can fetch.")
+        val audio = plan.audio ?: throw NotAvailable("This link has no audio Yank can join to the video.")
+
+        val videoFile = File(tmp, "$name.video.${video.ext}")
+        val audioFile = File(tmp, "$name.audio.${audio.ext}")
+
+        transfer(video, headers, videoFile, listener, "Downloading video", from = 0, to = 72)
+        transfer(audio, headers, audioFile, listener, "Downloading audio", from = 72, to = 94)
+
+        listener.onDetail("Merging video and audio…")
+        listener.onProgress(96)
+        val out = File(tmp, "$name.mp4")
+        Muxer.join(videoFile, audioFile, out)
+        videoFile.delete()
+        audioFile.delete()
+
+        val sidecars = mutableListOf<File>()
+        val subtitleMode = subtitles ?: prefs.subtitles
+        if (subtitleMode != "off") {
+            runCatching {
+                subtitleFile(info, subtitleMode, headers, tmp, name)?.let { sidecars.add(it) }
+            }
+        }
+        listener.onProgress(99)
+        return Result(out, true, sidecars)
+    }
+
+    private fun transfer(
+        stream: MediaStream,
+        headers: Map<String, String>,
+        dest: File,
+        listener: Listener,
+        label: String,
+        from: Int,
+        to: Int
+    ) {
+        var lastPercent = -1
+        if (stream.hls) {
+            // An HLS playlist is fetched piece by piece and then rewritten into one
+            // normal file, so the library gets something it can seek in.
+            val pieces = File(dest.parentFile, dest.name + ".frag")
+            try {
+                Hls.download(
+                    stream.url,
+                    headers,
+                    pieces,
+                    onProgress = { done, total ->
+                        if (total > 0) {
+                            val percent = from + ((to - from) * (done.toDouble() / total)).toInt()
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                listener.onProgress(percent)
+                                listener.onDetail("$label · $percent%")
+                            }
+                        }
+                    },
+                    cancelled = { cancelRequested }
+                )
+                listener.onDetail("Finishing the audio file…")
+                Muxer.remux(pieces, dest)
+            } finally {
+                pieces.delete()
+            }
+            return
+        }
+        Net.download(
+            url = stream.url,
+            headers = headers,
+            dest = dest,
+            onProgress = { done, total ->
+                if (total > 0) {
+                    val fraction = (done.toDouble() / total).coerceIn(0.0, 1.0)
+                    val percent = from + ((to - from) * fraction).toInt()
+                    if (percent != lastPercent) {
+                        lastPercent = percent
+                        listener.onProgress(percent)
+                        listener.onDetail("$label · $percent%")
+                    }
+                } else if (done > 0) {
+                    listener.onDetail("$label · ${Media.humanSize(done)}")
+                }
+            },
+            cancelled = { cancelRequested }
+        )
+    }
+
+    private fun subtitleFile(
+        info: MediaInfo,
+        mode: String,
+        headers: Map<String, String>,
+        tmp: File,
+        name: String
+    ): File? {
+        if (info.subtitles.isEmpty()) return null
+        val chosen = if (mode == "english") {
+            info.subtitles.firstOrNull { it.lang.startsWith("en", ignoreCase = true) }
+        } else {
+            info.subtitles.firstOrNull()
+        } ?: return null
+        val ext = chosen.ext.ifBlank { "vtt" }
+        val lang = chosen.lang.ifBlank { "sub" }
+        val file = File(tmp, "$name.$lang.$ext")
+        Net.download(chosen.url, headers, file, { _, _ -> }) { cancelRequested }
+        return if (file.length() > 0) file else null
+    }
+
+    private fun mediaHeaders(pageUrl: String): Map<String, String> {
+        val host = Links.host(pageUrl)
+        val map = mutableMapOf<String, String>()
+        map["User-Agent"] = if (
+            host.contains("googlevideo") || host.contains("soundcloud") || host.contains("sndcdn")
+        ) {
+            Net.MOBILE_UA
+        } else {
+            Net.DESKTOP_UA
+        }
+        val referer = when {
+            host.contains("tiktok") -> "https://www.tiktok.com/"
+            host.contains("instagram") || host.contains("cdninstagram") -> "https://www.instagram.com/"
+            host.contains("facebook") || host.contains("fbcdn") -> "https://www.facebook.com/"
+            host.contains("twimg") || host.contains("twitter") || host.contains("x.com") -> "https://x.com/"
+            host.contains("soundcloud") || host.contains("sndcdn") -> "https://soundcloud.com/"
+            else -> null
+        }
+        referer?.let { map["Referer"] = it }
+        return map
+    }
+
+    private fun safeName(title: String): String {
+        val cleaned = title
+            .replace(Regex("""[\\/:*?"<>|\n\r\t]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('.')
+        val trimmed = if (cleaned.length > 90) cleaned.take(90).trim() else cleaned
+        return trimmed.ifBlank { "Yank download" }
+    }
+}
