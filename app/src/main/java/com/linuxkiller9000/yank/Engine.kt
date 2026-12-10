@@ -586,10 +586,13 @@ object Engine {
         if (percent in 1..100) {
             update(item) {
                 if (percent >= it.progress) it.progress = percent
-                it.detail = if (it.mode == Mode.VIDEO) {
-                    "Downloading video · $percent%"
-                } else {
-                    "Downloading · $percent%"
+                // At 100% the transfer is done but yt-dlp is still merging or
+                // converting, which has no percentage of its own. Saying
+                // "Downloading 100%" there would claim work that is not finished.
+                it.detail = when {
+                    percent >= 100 -> "Finishing up, merging and converting…"
+                    it.mode == Mode.VIDEO -> "Downloading video · $percent%"
+                    else -> "Downloading · $percent%"
                 }
             }
         }
