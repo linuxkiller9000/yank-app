@@ -56,8 +56,11 @@ object EnginePack {
     fun isReady(context: Context): Boolean = marker(context).isFile
 
     fun assetFor(context: Context): Asset? {
-        val abis = context.applicationInfo.nativeLibraryDir.substringAfterLast("/")
-        return assets.firstOrNull { it.abi == abis } ?: assets.firstOrNull()
+        // nativeLibraryDir is the only reliable way to ask which ABI this install
+        // is for; it can be null in a test harness, so never dereference it blindly.
+        val dir = runCatching { context.applicationInfo?.nativeLibraryDir }.getOrNull().orEmpty()
+        val abi = dir.substringAfterLast("/")
+        return assets.firstOrNull { it.abi == abi } ?: assets.firstOrNull()
     }
 
     /** Fetch and unpack the engine once. Every step is visible; failure is loud. */

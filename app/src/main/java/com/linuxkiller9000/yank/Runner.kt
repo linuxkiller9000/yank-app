@@ -33,7 +33,7 @@ object Runner {
     @Volatile private var nativeDir = ""
 
     fun configure(context: Context, engineRoot: File) {
-        nativeDir = context.applicationInfo.nativeLibraryDir
+        nativeDir = runCatching { context.applicationInfo?.nativeLibraryDir }.getOrNull().orEmpty()
         // Android only lets an app execute files from its native library folder,
         // never from its own writable data folder. So the two executables stay in
         // the APK as lib*.so, and only data (the Python stdlib, ffmpeg's shared

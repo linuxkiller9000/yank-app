@@ -11,8 +11,8 @@ android {
         applicationId = "com.linuxkiller9000.yank"
         minSdk = 29
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.3.7"
+        versionCode = 12
+        versionName = "0.3.8"
     }
 
     splits {
@@ -71,10 +71,8 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            // The engine (CPython + ffmpeg) ships as a downloadable pack, not in the APK.
-            excludes += setOf("**/libpython.zip.so", "**/libffmpeg.zip.so")
         }
-        resources { excludes += setOf("META-INF/*.kotlin_module", "raw/ytdlp") }
+        resources { excludes += setOf("META-INF/*.kotlin_module") }
     }
 
     testOptions { unitTests.isIncludeAndroidResources = true }
@@ -85,9 +83,9 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
 
-    val ytdl = "0.18.1"
-    implementation("io.github.junkfood02.youtubedl-android:library:$ytdl")
-    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdl")
+    // No youtubedl-android dependency: the four small executables it shipped are
+    // vendored in app/src/main/jniLibs (GPL-3.0, credited in the README), and the
+    // engine itself is downloaded at first run instead of living in the APK.
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.12.2")
