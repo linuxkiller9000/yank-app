@@ -119,7 +119,25 @@ object Native {
         from: Int,
         to: Int
     ) {
+        val context = appContext ?: throw NotAvailable("The download backend is not ready yet.")
         var lastPercent = -1
+        var path = if (Aria2.start(context)) "via aria2" else "via built-in"
+
+        fun report(done: Long, total: Long, speed: Long) {
+            if (total > 0) {
+                val fraction = (done.toDouble() / total).coerceIn(0.0, 1.0)
+                val percent = from + ((to - from) * fraction).toInt()
+                if (percent != lastPercent) {
+                    lastPercent = percent
+                    listener.onProgress(percent)
+                    val rate = if (speed > 0) " · ${Media.humanSize(speed)}/s" else ""
+                    listener.onDetail("$label · $percent%$rate · $path")
+                }
+            } else if (done > 0) {
+                listener.onDetail("$label · ${Media.humanSize(done)} · $path")
+            }
+        }
+
         if (stream.hls) {
             // An HLS playlist is fetched piece by piece and then rewritten into one
             // normal file, so the library gets something it can seek in.
@@ -130,19 +148,21 @@ object Native {
                     headers,
                     pieces,
                     onProgress = { done, total ->
-                        if (total > 0) {
-                            val percent = from + ((to - from) * (done.toDouble() / total)).toInt()
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                listener.onProgress(percent)
-                                listener.onDetail("$label · $percent%")
-                            }
-                        }
+                        if (total > 0) report(done, total, 0)
                     },
                     cancelled = { cancelRequested },
                     fetchPiece = { pieceUrl, pieceFile ->
-                        val context = appContext ?: throw NotAvailable("The download backend is not ready yet.")
-                        Aria2.download(context, pieceUrl, headers, pieceFile, { }, { cancelRequested })
+                        val aria = runCatching {
+                            Aria2.download(context, pieceUrl, headers, pieceFile, { }, { cancelRequested })
+                        }
+                        if (aria.isSuccess) {
+                            aria.getOrThrow()
+                        } else {
+                            val failure = aria.exceptionOrNull()
+                            if (failure is Net.Cancelled) throw failure
+                            path = "via built-in"
+                            Net.download(pieceUrl, headers, pieceFile, { _, _ -> }, { cancelRequested })
+                        }
                     }
                 )
                 listener.onDetail("Finishing the audio file…")
@@ -152,27 +172,25 @@ object Native {
             }
             return
         }
-        val context = appContext ?: throw NotAvailable("The download backend is not ready yet.")
-        Aria2.download(
-            context = context,
+
+        if (path == "via aria2") {
+            val result = runCatching {
+                Aria2.download(context, stream.url, headers, dest, { p -> report(p.done, p.total, p.speedBps) }, { cancelRequested })
+            }
+            if (result.isSuccess) return
+            val failure = result.exceptionOrNull()
+            if (failure is Net.Cancelled) throw failure
+            // aria2 not delivering must never mean no file: finish it the built-in way.
+            dest.delete()
+            path = "via built-in"
+            listener.onDetail("$label · aria2 stopped, finishing with the built-in transfer")
+        }
+
+        Transfer.download(
             url = stream.url,
             headers = headers,
             dest = dest,
-            onProgress = { progress ->
-                val total = progress.total
-                if (total > 0) {
-                    val fraction = (progress.done.toDouble() / total).coerceIn(0.0, 1.0)
-                    val percent = from + ((to - from) * fraction).toInt()
-                    if (percent != lastPercent) {
-                        lastPercent = percent
-                        listener.onProgress(percent)
-                        val speed = if (progress.speedBps > 0) " · ${Media.humanSize(progress.speedBps)}/s" else ""
-                        listener.onDetail("$label · $percent%$speed")
-                    }
-                } else if (progress.done > 0) {
-                    listener.onDetail("$label · ${Media.humanSize(progress.done)}")
-                }
-            },
+            onProgress = { progress -> report(progress.done, progress.total, progress.speedBps) },
             cancelled = { cancelRequested }
         )
     }
