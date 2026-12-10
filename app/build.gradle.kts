@@ -11,8 +11,8 @@ android {
         applicationId = "com.linuxkiller9000.yank"
         minSdk = 29
         targetSdk = 34
-        versionCode = 12
-        versionName = "0.3.8"
+        versionCode = 13
+        versionName = "0.3.9"
     }
 
     splits {
@@ -96,4 +96,8 @@ dependencies {
 // is supplied, so the file we ship is opened in a test before it reaches a phone.
 tasks.withType<Test>().configureEach {
     System.getenv("YANK_ENGINE_PACK")?.let { environment("YANK_ENGINE_PACK", it) }
+    // Delta patches are checked against the real APK pair that was published.
+    listOf("YANK_PATCH_OLD", "YANK_PATCH_NEW", "YANK_PATCH_FILE").forEach { name ->
+        System.getenv(name)?.let { environment(name, it) }
+    }
 }

@@ -76,6 +76,39 @@ class UpdateService : Service() {
         }
         startForeground(NOTIFICATION_ID, buildNotification(0))
         Thread {
+            // A published patch for exactly this build is tried first; the full APK is
+            // always the fallback, and whichever path ran is named on the screen.
+            val from = UpdateChecker.currentVersion(this)
+            val patchUrl = DeltaUpdate.patchUrl(release, from)
+            var deltaNote: String? = null
+            if (patchUrl != null) {
+                UpdateBus.publish(
+                    UpdateBus.State.DOWNLOADING,
+                    "Downloading a ${from} to ${release.version} patch",
+                    0, 0, 0
+                )
+                val outcome = DeltaUpdate.attempt(this, release, patchUrl) { done, total ->
+                    val percent = if (total > 0) ((done * 100) / total).toInt() else 0
+                    UpdateBus.publish(
+                        UpdateBus.State.DOWNLOADING,
+                        "Downloading a ${from} to ${release.version} patch",
+                        percent, done, total
+                    )
+                    notify(percent, done, total, release.version)
+                }
+                val rebuilt = outcome.file
+                if (rebuilt != null) {
+                    UpdateBus.file = rebuilt
+                    UpdateBus.publish(
+                        UpdateBus.State.READY,
+                        outcome.note + " Android asks once.",
+                        100, rebuilt.length(), rebuilt.length()
+                    )
+                    stopSelf()
+                    return@Thread
+                }
+                deltaNote = outcome.note
+            }
             val target = UpdateChecker.download(this, release) { done, total ->
                 val percent = if (total > 0) ((done * 100) / total).toInt() else 0
                 UpdateBus.publish(
@@ -103,9 +136,14 @@ class UpdateService : Service() {
                 return@Thread
             }
             UpdateBus.file = target
+            val readyNote = if (deltaNote != null) {
+                "Ready to install (the patch was not used: $deltaNote). Android asks once."
+            } else {
+                "Ready to install. Android asks once."
+            }
             UpdateBus.publish(
                 UpdateBus.State.READY,
-                "Ready to install. Android asks once.",
+                readyNote,
                 100,
                 target.length(),
                 target.length()

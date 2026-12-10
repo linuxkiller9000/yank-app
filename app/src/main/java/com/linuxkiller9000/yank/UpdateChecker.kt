@@ -29,7 +29,9 @@ object UpdateChecker {
         val notes: String,
         val prerelease: Boolean,
         val sizeBytes: Long = 0L,
-        val apkName: String = ""
+        val apkName: String = "",
+        /** Delta patches published next to the APK, keyed "arm64:<from-version>". */
+        val patchUrls: Map<String, String> = emptyMap()
     )
 
     fun currentVersion(context: Context): String = try {
@@ -89,6 +91,7 @@ object UpdateChecker {
                 if (version.isEmpty()) continue
                 val apk = apkFrom(json) ?: continue
                 val (size, name) = sizeFrom(json)
+                val patches = patchesFrom(json)
                 releases.add(
                     Release(
                         version = version,
@@ -96,12 +99,28 @@ object UpdateChecker {
                         notes = json.optString("body"),
                         prerelease = json.optBoolean("prerelease", false),
                         sizeBytes = size,
-                        apkName = name
+                        apkName = name,
+                        patchUrls = patches
                     )
                 )
             }
             releases
         }.getOrNull()
+    }
+
+    /** Assets named delta-<from>-to-<to>-<abi>.patch, keyed "abi:<from>". */
+    private fun patchesFrom(json: JSONObject): Map<String, String> {
+        val assets = json.optJSONArray("assets") ?: return emptyMap()
+        val pattern = Regex("^delta-(.+?)-to-(.+?)-(arm64|armv7)\\.patch$")
+        val found = mutableMapOf<String, String>()
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            val name = asset.optString("name")
+            val match = pattern.find(name) ?: continue
+            val (from, _, abi) = match.destructured
+            found["$abi:$from"] = asset.optString("browser_download_url")
+        }
+        return found
     }
 
     private fun sizeFrom(json: JSONObject): Pair<Long, String> {
@@ -172,9 +191,9 @@ object UpdateChecker {
      * signing certificate as the copy already installed, and the size the release
      * said it would be. Returns null when it is good, or a reason when it is not.
      */
-    fun verify(context: Context, file: File, release: Release): String? {
+    fun verify(context: Context, file: File, release: Release, checkSize: Boolean = true): String? {
         if (!file.isFile || file.length() == 0L) return "The download was empty."
-        if (release.sizeBytes > 0 && file.length() != release.sizeBytes) {
+        if (checkSize && release.sizeBytes > 0 && file.length() != release.sizeBytes) {
             return "The file is the wrong size (${file.length()} bytes, expected ${release.sizeBytes})."
         }
         val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
