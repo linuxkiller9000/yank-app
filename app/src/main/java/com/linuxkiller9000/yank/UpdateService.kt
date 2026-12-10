@@ -30,6 +30,13 @@ object UpdateBus {
     @Volatile var total: Long = 0L
     @Volatile var file: File? = null
 
+    /**
+     * Set when a patch was tried and did not work. The next attempt downloads the
+     * full app instead, and only after the user asked for it: a silent 60 MB
+     * download on a phone with limited data is worse than a failed update.
+     */
+    @Volatile var fullDownloadOnly: Boolean = false
+
     val listeners = CopyOnWriteArrayList<() -> Unit>()
 
     fun publish(
@@ -54,6 +61,7 @@ object UpdateBus {
         bytes = 0
         total = 0
         file = null
+        fullDownloadOnly = false
         listeners.forEach { runCatching { it() } }
     }
 }
@@ -79,7 +87,7 @@ class UpdateService : Service() {
             // A published patch for exactly this build is tried first; the full APK is
             // always the fallback, and whichever path ran is named on the screen.
             val from = UpdateChecker.currentVersion(this)
-            val patchUrl = DeltaUpdate.patchUrl(release, from)
+            val patchUrl = if (UpdateBus.fullDownloadOnly) null else DeltaUpdate.patchUrl(release, from)
             var deltaNote: String? = null
             if (patchUrl != null) {
                 UpdateBus.publish(
@@ -107,7 +115,17 @@ class UpdateService : Service() {
                     stopSelf()
                     return@Thread
                 }
+                // The patch is the cheap path, but it is not the only one. Stop here
+                // and let him decide, rather than spending his data on a fallback.
                 deltaNote = outcome.note
+                UpdateBus.fullDownloadOnly = true
+                UpdateBus.publish(
+                    UpdateBus.State.FAILED,
+                    "${outcome.note} Tap Retry to download the full app instead (${Media.humanSize(release.sizeBytes)}).",
+                    0, 0, 0
+                )
+                stopSelf()
+                return@Thread
             }
             val target = UpdateChecker.download(this, release) { done, total ->
                 val percent = if (total > 0) ((done * 100) / total).toInt() else 0
