@@ -5,6 +5,10 @@ yank started as a desktop audio downloader and now has a phone app. Both live he
 - `desktop/` - yank's original desktop app: PyQt6, downloads audio from YouTube and Spotify links, with a queue, history and themes. Unmodified copy of the code as it stands upstream; `desktop/README.md` has its install and run steps.
 - `android/` - Yank for Android: audio and video from one link, downloads that keep running when you leave the app, clipboard and share-sheet link capture, and an update check that reads this repository's releases.
 
+## What it looks like
+
+<img src="docs/screenshots/queue-light.png" width="250" alt="Queue in the light theme"> <img src="docs/screenshots/queue-dark.png" width="250" alt="Queue in the dark theme"> <img src="docs/screenshots/settings-dark.png" width="250" alt="Preferences">
+
 ## Build the Android app
 
 Needs JDK 17, the Android SDK with platform 34 and build-tools 34.0.0, and Gradle 8.7.
