@@ -22,8 +22,22 @@ class YankApp : Application() {
     private fun markReady() {
         if (ready) return
         Runner.configure(this, EnginePack.root(this))
-        ready = Runner.available()
-        if (!ready) initError = "The media engine files are missing."
+        if (!Runner.available()) {
+            initError = "The media engine files are missing."
+            return
+        }
+        // The pack is on disk; now prove the interpreter it holds can actually
+        // start. A file count says nothing about that.
+        Thread {
+            val (ok, detail) = Runner.selfCheck()
+            if (ok) {
+                engineVersion = detail
+                ready = true
+            } else {
+                initError = detail
+                EnginePack.reportFailure(this, detail)
+            }
+        }.start()
     }
 
     companion object {
@@ -35,5 +49,9 @@ class YankApp : Application() {
 
         @Volatile
         var initError: String? = null
+
+        /** What the engine reported about itself, e.g. the yt-dlp version. */
+        @Volatile
+        var engineVersion: String = ""
     }
 }

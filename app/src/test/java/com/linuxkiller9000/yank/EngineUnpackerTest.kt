@@ -85,6 +85,13 @@ class EngineUnpackerTest {
 
         assertTrue(File(result.python, "usr/lib").isDirectory)
         assertTrue(File(result.ffmpeg, "usr/lib").isDirectory)
+        // The layout that matters is the one CPython computes from PYTHONHOME:
+        // <home>/lib/python3.12/encodings must exist, or the interpreter dies
+        // with "No module named 'encodings'" before any download starts.
+        val home = Runner.pythonHomeFor(File(dir, "engine"))
+        assertTrue("PYTHONHOME/lib/python3.12/encodings/__init__.py", File(home, "lib/python3.12/encodings/__init__.py").isFile)
+        assertTrue("PYTHONHOME/lib/python3.12/os.py", File(home, "lib/python3.12/os.py").isFile)
+        assertTrue("PYTHONHOME/lib/python3.12/codecs.py", File(home, "lib/python3.12/codecs.py").isFile)
         assertTrue(result.ytdlp.length() > 1_000_000L)
         assertTrue(
             File(result.ffmpeg, "usr/lib").listFiles()?.any { it.name.startsWith("libavcodec") } == true

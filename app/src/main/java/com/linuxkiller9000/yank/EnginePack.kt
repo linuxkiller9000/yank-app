@@ -66,43 +66,68 @@ object EnginePack {
     /** Fetch and unpack the engine once. Every step is visible; failure is loud. */
     fun ensure(context: Context) {
         if (busy) return
-        if (isReady(context)) {
-            publish(State(Phase.READY, "Media engine ready", 100))
-            return
-        }
         val asset = assetFor(context) ?: run {
             publish(State(Phase.FAILED, "This phone's processor is not one Yank has an engine for."))
             return
         }
+        val cached = File(context.cacheDir, asset.name)
+        val cachedOk = cached.isFile && runCatching { sha256(cached) == asset.sha256 }.getOrDefault(false)
+        if (isReady(context) && !cachedOk) {
+            publish(State(Phase.READY, "Media engine ready", 100))
+            return
+        }
         busy = true
-        publish(State(Phase.DOWNLOADING, "Downloading the media engine (${asset.bytes / 1048576} MB, once)", 0, 0, asset.bytes))
+        publish(
+            if (cachedOk) State(Phase.UNPACKING, "Unpacking the media engine…", 99)
+            else State(Phase.DOWNLOADING, "Downloading the media engine (${asset.bytes / 1048576} MB, once)", 0, 0, asset.bytes)
+        )
         Thread {
-            val target = File(context.cacheDir, asset.name)
             try {
-                download(asset, target) { done, total ->
-                    val percent = if (total > 0) ((done * 100) / total).toInt() else 0
-                    publish(State(Phase.DOWNLOADING, "Downloading the media engine", percent, done, total))
-                }
-                if (!target.isFile) {
-                    publish(State(Phase.FAILED, "The media engine download did not finish. Tap retry."))
-                    return@Thread
-                }
-                if (sha256(target) != asset.sha256) {
-                    target.delete()
-                    publish(State(Phase.FAILED, "The engine download was damaged. Tap retry."))
-                    return@Thread
+                if (!cachedOk) {
+                    download(asset, cached) { done, total ->
+                        val percent = if (total > 0) ((done * 100) / total).toInt() else 0
+                        publish(State(Phase.DOWNLOADING, "Downloading the media engine", percent, done, total))
+                    }
+                    if (!cached.isFile) {
+                        publish(State(Phase.FAILED, "The media engine download did not finish. Tap retry."))
+                        return@Thread
+                    }
+                    if (sha256(cached) != asset.sha256) {
+                        cached.delete()
+                        publish(State(Phase.FAILED, "The engine download was damaged. Tap retry."))
+                        return@Thread
+                    }
                 }
                 publish(State(Phase.UNPACKING, "Unpacking the media engine…", 99, asset.bytes, asset.bytes))
-                unpack(target, root(context))
-                target.delete()
-                marker(context).writeText("${asset.name}\n${asset.sha256}\n")
-                publish(State(Phase.READY, "Media engine ready", 100, asset.bytes, asset.bytes))
+                unpack(cached, root(context))
+                // Counting files does not prove CPython can find its own standard
+                // library. Running it does, and that check decides whether this
+                // engine is allowed to be called ready.
+                publish(State(Phase.UNPACKING, "Checking the media engine…", 99, asset.bytes, asset.bytes))
+                Runner.configure(context, root(context))
+                val (ok, detail) = Runner.selfCheck()
+                if (!ok) {
+                    // Keep the downloaded pack so a retry re-unpacks instead of
+                    // downloading 50 MB again, and never claim this is ready.
+                    marker(context).delete()
+                    publish(State(Phase.FAILED, "$detail Tap retry."))
+                    return@Thread
+                }
+                cached.delete()
+                marker(context).writeText("${asset.name}\n${asset.sha256}\n$detail\n")
+                publish(State(Phase.READY, "Media engine ready ($detail)", 100, asset.bytes, asset.bytes))
             } catch (t: Throwable) {
                 publish(State(Phase.FAILED, "The media engine could not be installed: ${t.message ?: "unknown error"}. Tap retry."))
             } finally {
                 busy = false
             }
         }.start()
+    }
+
+    /** Report a problem found after the pack looked ready, so the row can say it and offer Retry. */
+    fun reportFailure(context: Context, text: String) {
+        marker(context).delete()
+        publish(State(Phase.FAILED, text))
     }
 
     private fun publish(next: State) {

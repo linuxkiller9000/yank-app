@@ -24,6 +24,7 @@ object Runner {
     private val procs = ConcurrentHashMap<String, Process>()
 
     @Volatile private var pythonBin = ""
+    @Volatile private var pythonRoot = ""
     @Volatile private var pythonHome = ""
     @Volatile private var ffmpegDir = ""
     @Volatile private var ffmpegBin = ""
@@ -40,7 +41,13 @@ object Runner {
         // libraries, the yt-dlp script) lives in the engine folder.
         pythonBin = File(nativeDir, "libpython.so").absolutePath
         ffmpegBin = File(nativeDir, "libffmpeg.so").absolutePath
-        pythonHome = File(engineRoot, "python").absolutePath
+        // The pack's python.zip has a top-level usr/ directory, so the tree that
+        // CPython calls its home is <root>/python/usr: from there it computes
+        // lib/python3.12 for the standard library. Pointing PYTHONHOME at
+        // <root>/python made it look for <root>/python/lib/python3.12, which does
+        // not exist, and the interpreter died with "No module named 'encodings'".
+        pythonRoot = File(engineRoot, "python").absolutePath
+        pythonHome = pythonHomeFor(engineRoot).absolutePath
         ffmpegDir = File(engineRoot, "ffmpeg").absolutePath
         ytdlpPath = File(engineRoot, "yt-dlp").absolutePath
         cacheDir = File(context.cacheDir, "yt-dlp-cache").apply { mkdirs() }.absolutePath
@@ -50,18 +57,58 @@ object Runner {
     fun available(): Boolean =
         pythonBin.isNotBlank() && File(pythonBin).isFile &&
             ffmpegBin.isNotBlank() && File(ffmpegBin).isFile &&
-            File(ytdlpPath).isFile && File(pythonHome, "usr/lib").isDirectory &&
+            File(ytdlpPath).isFile && File(pythonHome, "lib/python3.12").isDirectory &&
             File(ffmpegDir, "usr/lib").isDirectory
 
     private fun engineEnv(): Map<String, String> = mapOf(
         "PYTHONHOME" to pythonHome,
-        "LD_LIBRARY_PATH" to "$pythonHome/usr/lib:$ffmpegDir/usr/lib",
-        "SSL_CERT_FILE" to "$pythonHome/usr/etc/tls/cert.pem",
+        "LD_LIBRARY_PATH" to "$pythonHome/lib:$ffmpegDir/usr/lib",
+        "SSL_CERT_FILE" to "$pythonHome/etc/tls/cert.pem",
         "PATH" to "$nativeDir:/system/bin",
         "TMPDIR" to tmpDir,
         "HOME" to tmpDir,
         "LANG" to "C.UTF-8"
     )
+
+    /** The directory CPython must see as PYTHONHOME for a pack unpacked at [engineRoot]. */
+    fun pythonHomeFor(engineRoot: File): File = File(File(engineRoot, "python"), "usr")
+
+    /**
+     * Prove the engine can actually start before anything is queued. Counting
+     * unpacked files does not prove CPython can find its own standard library;
+     * running it does. Returns (ok, version or the exact error text).
+     */
+    fun selfCheck(): Pair<Boolean, String> {
+        if (!available()) return false to "The media engine files are missing."
+        val stdlib = runCapture(listOf(pythonBin, "-c", "import encodings, sys; sys.stdout.write(sys.version)"))
+        if (stdlib.first != 0) {
+            return false to "The Python engine could not start: ${firstProblem(stdlib.second)}"
+        }
+        val engine = runCapture(listOf(pythonBin, ytdlpPath, "--version"))
+        if (engine.first != 0) {
+            return false to "The download engine could not start: ${firstProblem(engine.second)}"
+        }
+        val version = engine.second.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
+        return true to version
+    }
+
+    private fun firstProblem(output: String): String {
+        val line = output.lineSequence().map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("Traceback") }
+            ?: "no output"
+        return line.take(180)
+    }
+
+    private fun runCapture(argv: List<String>): Pair<Int, String> {
+        return runCatching {
+            val builder = ProcessBuilder(argv)
+            builder.redirectErrorStream(true)
+            builder.environment().putAll(engineEnv())
+            val process = builder.start()
+            val text = process.inputStream.bufferedReader().use { it.readText() }
+            process.waitFor() to text
+        }.getOrElse { -1 to (it.message ?: "could not start") }
+    }
 
     fun version(): String {
         if (!available()) return ""
