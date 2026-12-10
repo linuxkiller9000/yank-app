@@ -39,7 +39,7 @@ Releases are published from this repository, and the app's update check reads th
 
 GNU General Public License v3.0. The full text is in [LICENSE](LICENSE).
 
-The app bundles [youtubedl-android](https://github.com/yausername/youtubedl-android) and yt-dlp, both GPLv3, which is why Yank for Android is GPLv3 too.
+The app bundles [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0), which is where the YouTube and SoundCloud extraction comes from, and the [aria2](https://github.com/aria2/aria2) downloader (GPL-2.0) as the transfer backend, packaged for Android by [aria2lib](https://github.com/devgianlu/aria2lib) (Apache-2.0). Yank for Android is GPLv3.
 
 Prior work it learns from, credited rather than copied:
 
