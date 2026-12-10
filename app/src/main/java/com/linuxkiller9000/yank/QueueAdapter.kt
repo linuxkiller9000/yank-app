@@ -12,6 +12,8 @@ class QueueAdapter : RecyclerView.Adapter<QueueAdapter.Holder>() {
 
     private var items: List<Engine.Item> = emptyList()
 
+    var onClick: ((Engine.Item) -> Unit)? = null
+
     fun submit(list: List<Engine.Item>) {
         items = list
         notifyDataSetChanged()
@@ -31,6 +33,7 @@ class QueueAdapter : RecyclerView.Adapter<QueueAdapter.Holder>() {
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
+        holder.itemView.setOnClickListener { onClick?.invoke(item) }
         val context = holder.itemView.context
         holder.icon.setImageResource(
             if (item.mode == Engine.Mode.VIDEO) R.drawable.ic_film else R.drawable.ic_music

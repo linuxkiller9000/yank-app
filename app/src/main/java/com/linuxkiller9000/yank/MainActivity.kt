@@ -117,6 +117,7 @@ class MainActivity : AppCompatActivity() {
         val queueList: RecyclerView = findViewById(R.id.queue_list)
         queueList.layoutManager = LinearLayoutManager(this)
         queueList.adapter = queueAdapter
+        queueAdapter.onClick = { item -> showItemDetails(item) }
 
         val historyList: RecyclerView = findViewById(R.id.history_list)
         historyList.layoutManager = LinearLayoutManager(this)
@@ -222,11 +223,65 @@ class MainActivity : AppCompatActivity() {
             toast("The engine is still starting. One second.")
             return
         }
+        if (urls.size == 1 && !Links.isSpotify(urls.first())) {
+            resolveThenQueue(urls.first())
+            return
+        }
         val added = Engine.enqueue(urls, mode)
         if (added == 0) {
             toast("Those links are already queued.")
             return
         }
+        linksInput.setText("")
+        pendingClipboard = null
+        clipboardRow.visibility = View.GONE
+        ensureNotificationPermission()
+        DownloadService.start(this)
+        refresh()
+    }
+
+    /** Ask the site what it can give, show the choices, queue the one that was picked. */
+    private fun resolveThenQueue(link: String) {
+        val waiting = AlertDialog.Builder(this)
+            .setTitle("Reading the link")
+            .setMessage("Asking the site what it has…")
+            .setCancelable(false)
+            .create()
+        waiting.show()
+        Thread {
+            val choices = try {
+                Engine.probe(link)
+            } catch (t: Throwable) {
+                emptyList<Engine.Choice>()
+            }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                waiting.dismiss()
+                if (choices.isEmpty()) {
+                    queueDirect(link)
+                    return@runOnUiThread
+                }
+                val labels = choices.map { "${it.label}   ${it.detail}" }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("What do you want from this link?")
+                    .setItems(labels) { _, index -> queueChoice(link, choices[index]) }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }.start()
+    }
+
+    private fun queueDirect(link: String) {
+        Engine.enqueue(listOf(link), mode)
+        afterQueueing()
+    }
+
+    private fun queueChoice(link: String, choice: Engine.Choice) {
+        Engine.enqueueChoice(link, choice.mode, choice.formatSelector)
+        afterQueueing()
+    }
+
+    private fun afterQueueing() {
         linksInput.setText("")
         pendingClipboard = null
         clipboardRow.visibility = View.GONE
@@ -269,6 +324,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** The sites that need a signed-in session, in the order the tests found them. */
+    /** A failed download explains itself and lets the whole yt-dlp log be copied. */
+    private fun showItemDetails(item: Engine.Item) {
+        val body = buildString {
+            append(item.detail)
+            if (item.log.isNotBlank()) {
+                append("\n\n")
+                append(item.log.takeLast(4000))
+            }
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(item.title.ifBlank { "Download" })
+            .setMessage(body)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Copy log", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val clipboard = getSystemService(ClipboardManager::class.java)
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Yank log", body))
+                toast("Log copied.")
+            }
+        }
+        dialog.show()
+    }
+
     private fun chooseSiteToSignIn() {
         val options = Sites.entries.filter { it.hosts.isNotEmpty() }
         val labels = options.map { entry ->
