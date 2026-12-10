@@ -61,6 +61,14 @@ class Prefs(context: Context) {
         get() = sp.getString("subtitles", "off") ?: "off"
         set(value) = sp.edit().putString("subtitles", value).apply()
 
+    /**
+     * The last clipboard link the app offered. Kept so the same link is offered once
+     * and not again every time Yank comes back to the front.
+     */
+    var clipboardOffer: String
+        get() = sp.getString("clipboard_offer", "") ?: ""
+        set(value) = sp.edit().putString("clipboard_offer", value).apply()
+
     /** How many downloads may run at once: 1 to 3. */
     var concurrency: Int
         get() = sp.getInt("concurrency", 1)

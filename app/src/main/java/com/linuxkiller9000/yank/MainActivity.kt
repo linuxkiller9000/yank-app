@@ -397,6 +397,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun addClipboardLink() {
         val link = pendingClipboard ?: return
+        prefs.clipboardOffer = link
         val current = linksInput.text.toString().trim()
         linksInput.setText(if (current.isEmpty()) link else "$current\n$link")
         linksInput.setSelection(linksInput.text.length)
@@ -961,12 +962,26 @@ class MainActivity : AppCompatActivity() {
         val manager = getSystemService(ClipboardManager::class.java) ?: return
         if (!manager.hasPrimaryClip()) return
         val text = manager.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() ?: return
-        val link = Links.extract(text).firstOrNull() ?: return
+        val link = Links.extract(text).firstOrNull()
+        if (link == null) {
+            // The clipboard holds something that is not a link: stop offering the old one.
+            if (pendingClipboard != null) {
+                pendingClipboard = null
+                clipboardRow.visibility = View.GONE
+            }
+            return
+        }
         val known = Engine.snapshot().any { it.url == link } || linksInput.text.toString().contains(link)
         if (known) {
             clipboardRow.visibility = View.GONE
             return
         }
+        // Offered once already: an unchanged clipboard must not keep asking.
+        if (link == prefs.clipboardOffer && pendingClipboard != link) {
+            clipboardRow.visibility = View.GONE
+            return
+        }
+        prefs.clipboardOffer = link
         pendingClipboard = link
         clipboardText.text = link
         clipboardRow.visibility = View.VISIBLE
