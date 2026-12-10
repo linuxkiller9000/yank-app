@@ -1,16 +1,12 @@
-# Android build output
-android/.gradle/
-android/build/
-android/app/build/
-android/local.properties
+.gradle/
+build/
+app/build/
+local.properties
 *.jks
 *.keystore
 keystore.properties
 signing.properties
 .idea/
 *.iml
-
-# Desktop Python
-desktop/__pycache__/
 __pycache__/
 *.pyc

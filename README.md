@@ -1,22 +1,18 @@
-# yank
+# Yank for Android
 
-yank started as a desktop audio downloader and now has a phone app. Both live here.
+Audio and video from one link: mp3, m4a, opus or flac at the quality you pick, or mp4 up to 2160p. Downloads keep running when you leave the app. Yank reads the clipboard for links when you open it, and takes links shared from other apps.
 
-- `desktop/` - yank's original desktop app: PyQt6, downloads audio from YouTube and Spotify links, with a queue, history and themes. Unmodified copy of the code as it stands upstream; `desktop/README.md` has its install and run steps.
-- `android/` - Yank for Android: audio and video from one link, downloads that keep running when you leave the app, clipboard and share-sheet link capture, and an update check that reads this repository's releases.
+Built on yt-dlp through youtubedl-android, so it downloads the same way yank's desktop app does.
 
 ## What it looks like
 
 <img src="docs/screenshots/queue-light.png" width="250" alt="Queue in the light theme"> <img src="docs/screenshots/queue-dark.png" width="250" alt="Queue in the dark theme"> <img src="docs/screenshots/settings-dark.png" width="250" alt="Preferences">
 
-## Build the Android app
+## Build
 
-Needs JDK 17, the Android SDK with platform 34 and build-tools 34.0.0, and Gradle 8.7.
+Needs JDK 17 and the Android SDK with platform 34 and build-tools 34.0.0. The Gradle wrapper is included, so no separate Gradle install.
 
-Debug build, no signing setup needed:
-
-    cd android
-    gradle assembleDebug
+    ./gradlew assembleDebug
 
 That installs alongside as `com.linuxkiller9000.yank.debug`, so it will not overwrite a release install.
 
@@ -25,13 +21,14 @@ Release build, signed with the app's release key. The keystore is never in the r
     export YANK_KEYSTORE=/path/to/yank-release.jks
     export YANK_STORE_PASS_FILE=/path/to/store.pass   # file holding the store password
     export YANK_KEY_ALIAS=yank                        # optional, this is the default
-    cd android
-    gradle assembleRelease
+    ./gradlew assembleRelease
 
-The APKs land in `android/app/build/outputs/apk/release/`, split per ABI: `arm64-v8a` for any recent phone, `armeabi-v7a` for older 32-bit devices.
+The APKs land in `app/build/outputs/apk/release/`, split per ABI: `arm64-v8a` for any recent phone, `armeabi-v7a` for older 32-bit devices.
 
 ## Releases
 
 Releases are published from this repository, and the app's update check reads this repository's releases. Publish a release here and phones running the app will see it; nothing else needs changing.
 
-Both the desktop code and the Android app are GPLv3, because the Android app bundles youtubedl-android.
+## Licence
+
+GPLv3, because the app bundles youtubedl-android.
