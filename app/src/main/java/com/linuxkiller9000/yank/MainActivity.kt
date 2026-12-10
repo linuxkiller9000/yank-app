@@ -615,20 +615,23 @@ class MainActivity : AppCompatActivity() {
         val snapshotsState = dialog.findViewById<TextView>(R.id.snapshots_state)
         val snapshotBuild = UpdateChecker.isSnapshotBuild(this)
         fun renderSnapshots() {
-            snapshotsState.text = when {
-                snapshotBuild -> "This build is a snapshot. Snapshots only."
-                prefs.snapshotsEnabled -> "On. You are offered snapshot builds."
-                else -> "Off. You are offered release builds only."
+            // The channel follows the build, not a switch: an install either is a
+            // snapshot or it is not, and that is what its updater looks at.
+            snapshotsState.text = if (snapshotBuild) {
+                "This is a snapshot build. Its updater follows snapshots."
+            } else {
+                "This is a release build. Its updater follows releases only."
             }
         }
         renderSnapshots()
         dialog.findViewById<View>(R.id.snapshots_row).setOnClickListener {
-            if (snapshotBuild) {
-                toast("This build is already a snapshot.")
-                return@setOnClickListener
-            }
-            prefs.snapshotsEnabled = !prefs.snapshotsEnabled
-            renderSnapshots()
+            toast(
+                if (snapshotBuild) {
+                    "This is a snapshot build, so it follows snapshots."
+                } else {
+                    "This is a release build. Install a snapshot to follow snapshots."
+                }
+            )
         }
 
         val cookiesState = dialog.findViewById<TextView>(R.id.cookies_state)

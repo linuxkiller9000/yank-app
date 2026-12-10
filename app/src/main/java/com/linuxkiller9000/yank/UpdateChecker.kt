@@ -51,19 +51,40 @@ object UpdateChecker {
     fun check(context: Context, prefs: Prefs): Pair<Release?, String> {
         val current = currentVersion(context)
         val snapshotBuild = isSnapshotBuild(context)
-        val wantSnapshot = snapshotBuild || prefs.snapshotsEnabled
         val releases = fetchReleases(prefs) ?: return null to "Could not reach the update feed."
-        val candidate = releases.firstOrNull { it.prerelease == wantSnapshot }
-            ?: return null to if (wantSnapshot) {
+        return choose(releases, current, snapshotBuild, prefs.skippedVersion)
+    }
+
+    /**
+     * The channel is a property of the build, not a setting: a snapshot build is
+     * offered the next snapshot, and a stable build only ever sees stable releases.
+     * A snapshot build is matched by its tag rather than by the prerelease flag, so
+     * a snapshot that was published without the flag still reaches snapshot users.
+     */
+    internal fun choose(
+        releases: List<Release>,
+        current: String,
+        snapshotBuild: Boolean,
+        skipped: String
+    ): Pair<Release?, String> {
+        val channel = releases.filter { release ->
+            if (snapshotBuild) release.version.startsWith("snapshot-") else !release.prerelease
+        }
+        val candidate = channel.firstOrNull()
+            ?: return null to if (snapshotBuild) {
                 "No snapshot builds published yet."
             } else {
                 "No release builds published yet."
             }
-        if (candidate.version == prefs.skippedVersion) {
+        if (candidate.version == skipped) {
             return null to "Version ${candidate.version} is skipped."
         }
         if (compare(candidate.version, current) <= 0) {
-            return null to "Yank $current is the latest ${if (wantSnapshot) "snapshot" else "version"}."
+            return null to if (snapshotBuild) {
+                "Yank $current is the newest snapshot. Pull down to check again."
+            } else {
+                "Yank $current is the latest version."
+            }
         }
         return candidate to "Version ${candidate.version} is available."
     }
