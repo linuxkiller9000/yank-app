@@ -131,6 +131,9 @@ object Engine {
     }
 
     private fun probeUncached(url: String): List<Choice> {
+        // A link no reader covers is not worth a network round-trip: it goes
+        // straight to the row, where the router's own sentence explains it.
+        if (Router.route(url).path == Router.Path.UNSUPPORTED) return emptyList()
         return runCatching {
             Native.options(url, SiteProfiles.isAudioOnly(url)).map { option ->
                 Choice(
