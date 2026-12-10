@@ -70,11 +70,13 @@ object UpdateChecker {
         val channel = releases.filter { release ->
             if (snapshotBuild) release.version.startsWith("snapshot-") else !release.prerelease
         }
-        val candidate = channel.firstOrNull()
+        // The feed is not guaranteed to arrive newest-first, so the newest build is
+        // chosen by version and never by its position in the list.
+        val candidate = channel.maxWithOrNull { a, b -> compare(a.version, b.version) }
             ?: return null to if (snapshotBuild) {
-                "No snapshot builds published yet."
+                "No snapshot builds in the feed yet."
             } else {
-                "No release builds published yet."
+                "No release builds in the feed yet."
             }
         if (candidate.version == skipped) {
             return null to "Version ${candidate.version} is skipped."
@@ -89,6 +91,49 @@ object UpdateChecker {
         return candidate to "Version ${candidate.version} is available."
     }
 
+    /** What the updater asked for and what it got back, in a form a screenshot settles. */
+    data class Diagnosis(val release: Release?, val message: String, val detail: String)
+
+    fun diagnose(context: Context, prefs: Prefs): Diagnosis {
+        val current = currentVersion(context)
+        val snapshotBuild = isSnapshotBuild(context)
+        val feed = if (prefs.updateFeedUrl.isNotBlank()) prefs.updateFeedUrl else feedUrl(1)
+        val body = get(feed, prefs.updateToken)
+        if (body == null) {
+            return Diagnosis(
+                null,
+                "Could not reach the update feed.",
+                "You are on $current\nAsked: $feed\nNo answer from the feed."
+            )
+        }
+        val raw = runCatching { org.json.JSONArray(body).length() }.getOrDefault(-1)
+        val releases = parseReleases(body)
+        if (releases == null) {
+            return Diagnosis(
+                null,
+                "The update feed could not be read.",
+                "You are on $current\nAsked: $feed\nAnswered with $raw releases that could not be read."
+            )
+        }
+        val channel = releases.filter { if (snapshotBuild) it.version.startsWith("snapshot-") else !it.prerelease }
+        val newest = channel.maxWithOrNull { a, b -> compare(a.version, b.version) }
+        val (release, message) = choose(releases, current, snapshotBuild, prefs.skippedVersion)
+        val detail = buildString {
+            append("You are on ").append(current)
+            append(if (snapshotBuild) " (snapshot build)" else " (release build)")
+            append("\nAsked: ").append(feed)
+            append("\nGot ").append(raw).append(" releases, ").append(channel.size)
+            append(if (snapshotBuild) " in the snapshot channel" else " in the release channel")
+            append("\nNewest there: ").append(newest?.version ?: "none")
+            append("\n").append(message)
+            if (release != null) {
+                append("\nOffer: ").append(release.version)
+                if (release.sizeBytes > 0) append(" · ").append(Media.humanSize(release.sizeBytes))
+            }
+        }
+        return Diagnosis(release, message, detail)
+    }
+
     private fun fetchReleases(prefs: Prefs): List<Release>? {
         val feed = prefs.updateFeedUrl
         if (feed.isNotBlank()) {
@@ -98,13 +143,27 @@ object UpdateChecker {
         return fromGitHub(prefs.updateToken)
     }
 
-    private fun fromGitHub(token: String): List<Release>? {
-        val body = get(
-            "https://api.github.com/repos/linuxkiller9000/yank-app/releases?per_page=10",
-            token
-        ) ?: return null
-        return parseReleases(body)
+    private fun fromGitHub(token: String): List<Release>? = fetchAll(token)
+
+    /** Every page of the real feed, through the same path the app uses. */
+    internal fun fetchAll(token: String): List<Release>? {
+        // The feed returns releases in tag order, not newest-first, so a snapshot
+        // build's releases can sit many entries down. One page of ten was enough
+        // to hide every snapshot behind the release tags; read every page instead.
+        val all = mutableListOf<Release>()
+        for (page in 1..5) {
+            val body = get(feedUrl(page), token) ?: break
+            val count = runCatching { org.json.JSONArray(body).length() }.getOrDefault(0)
+            all += parseReleases(body) ?: emptyList()
+            if (count < PER_PAGE) break
+        }
+        return all.ifEmpty { null }
     }
+
+    private const val PER_PAGE = 100
+
+    internal fun feedUrl(page: Int): String =
+        "https://api.github.com/repos/linuxkiller9000/yank-app/releases?per_page=$PER_PAGE&page=$page"
 
     /** Split out so the feed parsing can be tested against the real API's shape. */
     internal fun parseReleases(body: String): List<Release>? {
@@ -313,10 +372,24 @@ object UpdateChecker {
         }
     }
 
+    /**
+     * The numeric parts of a version. A tag says "snapshot-0.5.5" and the installed
+     * app says "0.5.5-snapshot.1" for the same build, so the channel prefix and the
+     * build suffix come off before anything is compared.
+     */
+    internal fun numbers(version: String): List<Int> {
+        val cleaned = version.trim()
+            .removePrefix("v").removePrefix("V")
+            .removePrefix("snapshot-")
+            .substringBefore("-snapshot")
+            .substringBefore("-debug")
+        return cleaned.split('.', '-').mapNotNull { it.toIntOrNull() }
+    }
+
     /** 1 when [a] is newer than [b], 0 when equal, -1 when older. Numeric, never lexical. */
     fun compare(a: String, b: String): Int {
-        val left = a.split('.', '-').mapNotNull { it.toIntOrNull() }
-        val right = b.split('.', '-').mapNotNull { it.toIntOrNull() }
+        val left = numbers(a)
+        val right = numbers(b)
         for (i in 0 until maxOf(left.size, right.size)) {
             val l = left.getOrElse(i) { 0 }
             val r = right.getOrElse(i) { 0 }

@@ -660,11 +660,13 @@ class MainActivity : AppCompatActivity() {
             val status = dialog.findViewById<TextView>(R.id.update_check_status)
             status.text = "Checking…"
             Thread {
-                val (release, message) = UpdateChecker.check(this, prefs)
+                val diagnosis = UpdateChecker.diagnose(this, prefs)
                 runOnUiThread {
-                    status.text = message
-                    if (release != null) {
-                        pendingUpdate = release
+                    // The row shows what was asked and what came back, so a screenshot
+                    // of it answers "why did it say there is nothing" without a log.
+                    status.text = diagnosis.detail
+                    if (diagnosis.release != null) {
+                        pendingUpdate = diagnosis.release
                         dialog.dismiss()
                         checkForUpdates(true)
                     }

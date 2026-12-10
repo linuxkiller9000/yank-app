@@ -62,4 +62,45 @@ class ChannelTest {
         val (found, _) = UpdateChecker.choose(unflagged, "0.5.1-snapshot.1", snapshotBuild = true, skipped = "")
         assertEquals("snapshot-0.5.2", found?.version)
     }
+
+    // The real feed, in the order the API actually returns it: every release tag
+    // first, then the snapshot tags. A snapshot build must still find its next
+    // snapshot, which means the feed's order cannot be trusted at all.
+    @Test
+    fun theRealFeedOrderStillFindsTheNextSnapshot() {
+        val realOrder = listOf(
+            release("0.5.0", false),
+            release("0.4.3", false),
+            release("0.4.2", false),
+            release("snapshot-0.5.5", true),
+            release("snapshot-0.5.4", true),
+            release("snapshot-0.5.3", true),
+            release("snapshot-0.5.2", true)
+        )
+        val (found, message) = UpdateChecker.choose(realOrder, "0.5.2-snapshot.1", snapshotBuild = true, skipped = "")
+        assertEquals("wrong snapshot offered: $message", "snapshot-0.5.5", found?.version)
+    }
+
+    // Tags sort as text, not as versions: snapshot-0.3.9 comes before 0.3.13.
+    @Test
+    fun theNewestIsPickedByVersionNotByPosition() {
+        val jumbled = listOf(
+            release("snapshot-0.3.9", true),
+            release("snapshot-0.3.13", true),
+            release("snapshot-0.3.10", true)
+        )
+        val (found, message) = UpdateChecker.choose(jumbled, "0.3.8-snapshot.1", snapshotBuild = true, skipped = "")
+        assertEquals("wrong snapshot offered: $message", "snapshot-0.3.13", found?.version)
+    }
+
+    // A tag says snapshot-0.5.5, the installed app says 0.5.5-snapshot.1: same build.
+    @Test
+    fun aBuildIsNotOfferedItselfUnderTheOtherName() {
+        val same = listOf(release("snapshot-0.5.5", true))
+        val (again, message) = UpdateChecker.choose(same, "0.5.5-snapshot.1", snapshotBuild = true, skipped = "")
+        assertNull("offered itself as an update: $message", again)
+        val newer = listOf(release("snapshot-0.5.6", true)) + same
+        val (found, message2) = UpdateChecker.choose(newer, "0.5.5-snapshot.1", snapshotBuild = true, skipped = "")
+        assertEquals("a real update was missed: $message2", "snapshot-0.5.6", found?.version)
+    }
 }
