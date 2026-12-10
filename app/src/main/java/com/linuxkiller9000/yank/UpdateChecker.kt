@@ -82,6 +82,11 @@ object UpdateChecker {
             "https://api.github.com/repos/linuxkiller9000/yank-app/releases?per_page=10",
             token
         ) ?: return null
+        return parseReleases(body)
+    }
+
+    /** Split out so the feed parsing can be tested against the real API's shape. */
+    internal fun parseReleases(body: String): List<Release>? {
         return runCatching {
             val array = org.json.JSONArray(body)
             val releases = mutableListOf<Release>()
