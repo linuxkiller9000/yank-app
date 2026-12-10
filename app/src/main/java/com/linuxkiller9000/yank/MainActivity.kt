@@ -348,8 +348,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun queueChoice(link: String, choice: Engine.Choice) {
-        Engine.enqueueChoice(link, choice.mode, choice.formatSelector)
-        afterQueueing()
+        if (choice.mode != Engine.Mode.VIDEO) {
+            Engine.enqueueChoice(link, choice.mode, choice.formatSelector)
+            afterQueueing()
+            return
+        }
+        // Subtitles are asked for once per video, next to the format, because
+        // whether you want them depends on the video, not on a global setting.
+        val options = arrayOf("No subtitles", "English subtitles", "All subtitle languages")
+        val current = when (prefs.subtitles) {
+            "english" -> 1
+            "all" -> 2
+            else -> 0
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Subtitles?")
+            .setSingleChoiceItems(options, current) { dialog, which ->
+                val value = when (which) {
+                    1 -> "english"
+                    2 -> "all"
+                    else -> "off"
+                }
+                prefs.subtitles = value
+                dialog.dismiss()
+                Engine.enqueueChoice(link, choice.mode, choice.formatSelector, value)
+                afterQueueing()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun afterQueueing() {

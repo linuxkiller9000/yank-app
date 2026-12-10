@@ -27,7 +27,9 @@ object Engine {
         var detail: String = "Queued",
         var log: String = "",
         var formatSelector: String? = null,
-        var fix: Sites.Fix = Sites.Fix.NONE
+        var fix: Sites.Fix = Sites.Fix.NONE,
+        /** off / english / all for this one download; null means use the setting. */
+        var subtitles: String? = null
     )
 
     private val lock = Any()
@@ -250,11 +252,12 @@ object Engine {
         return added
     }
 
-    fun enqueueChoice(url: String, mode: Mode, formatSelector: String?): Int {
+    fun enqueueChoice(url: String, mode: Mode, formatSelector: String?, subtitles: String? = null): Int {
         synchronized(lock) {
             val existing = items.firstOrNull { it.url == url }
             if (existing != null) {
                 existing.formatSelector = formatSelector
+                if (subtitles != null) existing.subtitles = subtitles
                 if (existing.status == Status.FAILED) {
                     existing.status = Status.QUEUED
                     existing.progress = 0
@@ -270,7 +273,8 @@ object Engine {
                     mode = mode,
                     title = Links.serviceLabel(url) + " link",
                     detail = "Queued",
-                    formatSelector = formatSelector
+                    formatSelector = formatSelector,
+                    subtitles = subtitles
                 )
             )
         }
@@ -431,7 +435,7 @@ object Engine {
             } else {
                 request.addOption("-f", profile?.videoSelector ?: single)
                 request.addOption("--merge-output-format", "mp4/mkv")
-                addSubtitleOptions(request, prefs)
+                addSubtitleOptions(request, prefs, item)
             }
         } else {
             request.addOption("-x")
@@ -610,8 +614,8 @@ object Engine {
     }
 
     /** Subtitles are embedded into the video file, so it stays one file. */
-    private fun addSubtitleOptions(request: Runner.Request, prefs: Prefs) {
-        when (prefs.subtitles) {
+    private fun addSubtitleOptions(request: Runner.Request, prefs: Prefs, item: Item) {
+        when (item.subtitles ?: prefs.subtitles) {
             "english" -> {
                 request.addOption("--write-subs")
                 request.addOption("--write-auto-subs")
