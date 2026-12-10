@@ -49,6 +49,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var linksInput: EditText
     private lateinit var clipboardRow: LinearLayout
     private lateinit var clipboardText: TextView
+    private lateinit var readRow: LinearLayout
+    private lateinit var readText: TextView
+    private lateinit var engineRow: LinearLayout
+    private lateinit var engineText: TextView
+    private lateinit var engineProgress: ProgressBar
+    private lateinit var engineAction: TextView
     private lateinit var itemCount: TextView
     private lateinit var progressLabel: TextView
     private lateinit var overallProgress: ProgressBar
@@ -66,6 +72,8 @@ class MainActivity : AppCompatActivity() {
     private val refreshListener: () -> Unit = { refresh() }
 
     private val updateListener: () -> Unit = { renderUpdate() }
+
+    private val engineListener: () -> Unit = { renderEngine() }
 
     private val pickCookies = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importCookies(uri)
@@ -92,6 +100,8 @@ class MainActivity : AppCompatActivity() {
         refresh()
         UpdateBus.listeners.add(updateListener)
         renderUpdate()
+        EngineUpdater.listeners.add(engineListener)
+        renderEngine()
         checkForUpdates(false)
     }
 
@@ -105,6 +115,20 @@ class MainActivity : AppCompatActivity() {
         linksInput = findViewById(R.id.links_input)
         clipboardRow = findViewById(R.id.clipboard_row)
         clipboardText = findViewById(R.id.clipboard_text)
+        readRow = findViewById(R.id.read_row)
+        readText = findViewById(R.id.read_text)
+        engineRow = findViewById(R.id.engine_row)
+        engineText = findViewById(R.id.engine_text)
+        engineProgress = findViewById(R.id.engine_progress)
+        engineAction = findViewById(R.id.engine_action)
+        engineRow.setOnClickListener {
+            if (EngineUpdater.state.phase == EngineUpdater.Phase.FAILED ||
+                EngineUpdater.state.phase == EngineUpdater.Phase.CURRENT ||
+                EngineUpdater.state.phase == EngineUpdater.Phase.UPDATED
+            ) {
+                EngineUpdater.run(this, prefs)
+            }
+        }
         itemCount = findViewById(R.id.item_count)
         progressLabel = findViewById(R.id.progress_label)
         overallProgress = findViewById(R.id.overall_progress)
@@ -187,6 +211,18 @@ class MainActivity : AppCompatActivity() {
         if (index == 1) refresh()
     }
 
+    private fun renderEngine() {
+        val state = EngineUpdater.state
+        val show = state.phase != EngineUpdater.Phase.IDLE
+        engineRow.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) return
+        engineText.text = state.text
+        val busy = state.phase == EngineUpdater.Phase.CHECKING || state.phase == EngineUpdater.Phase.UPDATING
+        engineProgress.visibility = if (busy) View.VISIBLE else View.GONE
+        engineAction.visibility = if (!busy) View.VISIBLE else View.GONE
+        engineAction.text = if (state.phase == EngineUpdater.Phase.FAILED) "Retry" else "Check again"
+    }
+
     private fun refresh() {
         val queue = Engine.snapshot()
         queueAdapter.submit(queue)
@@ -246,12 +282,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Ask the site what it can give, show the choices, queue the one that was picked. */
     private fun resolveThenQueue(link: String) {
-        val waiting = AlertDialog.Builder(this)
-            .setTitle("Reading the link")
-            .setMessage("Asking the site what it has…")
-            .setCancelable(false)
-            .create()
-        waiting.show()
+        // No modal here: reading a link is a background step, so the row says so
+        // and the rest of the screen stays usable.
+        readRow.visibility = View.VISIBLE
+        readText.text = "Reading the link…"
         Thread {
             val choices = try {
                 Engine.probe(link)
@@ -260,7 +294,7 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
-                waiting.dismiss()
+                readRow.visibility = View.GONE
                 if (choices.isEmpty()) {
                     queueDirect(link)
                     return@runOnUiThread
@@ -447,18 +481,25 @@ class MainActivity : AppCompatActivity() {
             chooseFolder()
         }
 
+        fun renderEngineStatus() {
+            val state = EngineUpdater.state
+            val current = state.to.ifBlank { EngineUpdater.version(this) }
+            engineStatus.text = when {
+                state.phase == EngineUpdater.Phase.CHECKING -> "Checking the engine…"
+                state.text.isNotBlank() && state.phase != EngineUpdater.Phase.IDLE -> state.text
+                current.isNotBlank() -> "yt-dlp $current. Updates itself on launch."
+                else -> "yt-dlp version not readable yet."
+            }
+        }
+        renderEngineStatus()
         dialog.findViewById<View>(R.id.update_engine_row).setOnClickListener {
             engineStatus.text = "Updating yt-dlp…"
-            Thread {
-                val message = try {
-                    YoutubeDLUpdater.update(this)
-                } catch (t: Throwable) {
-                    "Could not update: ${t.message ?: "unknown error"}"
+            EngineUpdater.run(this, prefs)
+            EngineUpdater.listeners.add(object : () -> Unit {
+                override fun invoke() {
+                    runOnUiThread { if (!isFinishing) renderEngineStatus() }
                 }
-                runOnUiThread {
-                    if (!isFinishing) engineStatus.text = message
-                }
-            }.start()
+            })
         }
 
         val snapshotsState = dialog.findViewById<TextView>(R.id.snapshots_state)

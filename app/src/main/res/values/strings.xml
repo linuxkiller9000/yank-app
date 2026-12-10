@@ -46,4 +46,6 @@
     <string name="update_engine_sub">yt-dlp is what talks to YouTube. Updating it fixes most broken downloads.</string>
     <string name="cancel_download">Cancel</string>
     <string name="channel_name">Downloads</string>
+    <string name="reading_link">Reading the link…</string>
+    <string name="engine_checking">Checking the download engine…</string>
 </resources>

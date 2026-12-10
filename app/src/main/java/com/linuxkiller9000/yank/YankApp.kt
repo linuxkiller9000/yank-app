@@ -15,6 +15,7 @@ class YankApp : Application() {
                 YoutubeDL.getInstance().init(this)
                 FFmpeg.getInstance().init(this)
                 ready = true
+                EngineUpdater.runIfDue(this, Prefs(this))
             } catch (t: Throwable) {
                 initError = t.message ?: t.toString()
             }

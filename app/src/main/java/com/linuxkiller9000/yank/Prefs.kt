@@ -56,6 +56,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("snapshots", false)
         set(value) = sp.edit().putBoolean("snapshots", value).apply()
 
+    var lastEngineCheck: Long
+        get() = sp.getLong("engine_check", 0L)
+        set(value) = sp.edit().putLong("engine_check", value).apply()
+
     var skippedVersion: String
         get() = sp.getString("skipped_version", "") ?: ""
         set(value) = sp.edit().putString("skipped_version", value).apply()

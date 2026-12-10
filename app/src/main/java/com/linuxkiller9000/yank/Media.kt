@@ -2,6 +2,7 @@ package com.linuxkiller9000.yank
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
 import java.io.File
@@ -41,6 +42,45 @@ object Media {
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         runCatching { resolver.update(uri, values, null, null) }
         return uri
+    }
+
+    /**
+     * The phone's own decoder is the judge: if it cannot read a duration and a
+     * video track out of the file, the file is not worth publishing, whatever
+     * yt-dlp thought. This is what stops a still-frame video reaching the gallery.
+     */
+    data class Inspection(val ok: Boolean, val reason: String, val durationMs: Long, val width: Int, val height: Int)
+
+    fun inspect(file: File, wantVideo: Boolean): Inspection {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val duration = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val width = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val height = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val hasVideo = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+            when {
+                duration <= 0L -> Inspection(
+                    false,
+                    "The file has no readable duration, so this phone cannot play it. Try another quality.",
+                    duration, width, height
+                )
+                wantVideo && (!hasVideo || width <= 0) -> Inspection(
+                    false,
+                    "The file has no video track this phone can read. Try another quality.",
+                    duration, width, height
+                )
+                else -> Inspection(true, "", duration, width, height)
+            }
+        } catch (t: Throwable) {
+            Inspection(false, "This phone could not read the file it just downloaded. Try another quality.", 0, 0, 0)
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     fun mimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {

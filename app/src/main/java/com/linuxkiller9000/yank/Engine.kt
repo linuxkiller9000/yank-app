@@ -90,23 +90,35 @@ object Engine {
         }
 
         heights.sortedDescending().forEach { h ->
-            val videoBytes = formats.let { arr ->
-                var best = 0L
-                for (i in 0 until arr.length()) {
-                    val f = arr.optJSONObject(i) ?: continue
-                    if (f.optInt("height", 0) != h) continue
-                    val size = f.optLong("filesize", 0L).takeIf { it > 0 }
-                        ?: f.optLong("filesize_approx", 0L).takeIf { it > 0 } ?: 0L
-                    if (size > best) best = size
+            var avcSize = 0L
+            var otherSize = 0L
+            var otherCodec = ""
+            for (i in 0 until formats.length()) {
+                val f = formats.optJSONObject(i) ?: continue
+                if (f.optInt("height", 0) != h) continue
+                val vcodec = f.optString("vcodec", "none")
+                if (vcodec == "none") continue
+                val size = f.optLong("filesize", 0L).takeIf { it > 0 }
+                    ?: f.optLong("filesize_approx", 0L).takeIf { it > 0 } ?: 0L
+                if (vcodec.startsWith("avc1")) {
+                    if (size > avcSize) avcSize = size
+                } else if (size > otherSize) {
+                    otherSize = size
+                    otherCodec = when {
+                        vcodec.startsWith("vp9") || vcodec.startsWith("vp09") -> "VP9"
+                        vcodec.startsWith("av01") -> "AV1"
+                        else -> "other"
+                    }
                 }
-                best
             }
+            val compatible = avcSize > 0
+            val videoBytes = if (compatible) avcSize else otherSize
             val total = if (videoBytes > 0) videoBytes + bestAudioSize else 0L
             choices.add(
                 Choice(
                     label = "${h}p",
                     detail = buildString {
-                        append("mp4")
+                        append(if (compatible) "mp4 · H.264" else "mkv · $otherCodec")
                         if (total > 0) append(" · about ").append(Media.humanSize(total))
                     },
                     formatSelector = videoSelector(h.toString()),
@@ -137,12 +149,15 @@ object Engine {
     fun enqueue(urls: List<String>, mode: Mode): Int {
         var added = 0
         synchronized(lock) {
-            val pending = items
-                .filter { it.status == Status.QUEUED || it.status == Status.WORKING }
-                .map { it.url }
-                .toSet()
             urls.forEach { url ->
-                if (!pending.contains(url)) {
+                val existing = items.firstOrNull { it.url == url }
+                if (existing != null && existing.status == Status.FAILED) {
+                    existing.status = Status.QUEUED
+                    existing.progress = 0
+                    existing.detail = "Queued again"
+                } else if (existing != null) {
+                    // Already queued, running or saved: one item per link, one state.
+                } else {
                     items.add(
                         Item(
                             id = nextId++,
@@ -162,6 +177,17 @@ object Engine {
 
     fun enqueueChoice(url: String, mode: Mode, formatSelector: String?): Int {
         synchronized(lock) {
+            val existing = items.firstOrNull { it.url == url }
+            if (existing != null) {
+                existing.formatSelector = formatSelector
+                if (existing.status == Status.FAILED) {
+                    existing.status = Status.QUEUED
+                    existing.progress = 0
+                    existing.detail = "Queued again"
+                }
+                notifyChange()
+                return 0
+            }
             items.add(
                 Item(
                     id = nextId++,
@@ -284,12 +310,29 @@ object Engine {
             target = "ytsearch1:$query"
         }
 
+        tmp.listFiles()?.forEach { stale ->
+            if (stale.isFile) stale.delete()
+        }
         val processId = "yank-${item.id}"
         activeProcess = processId
         val request = YoutubeDLRequest(target)
         if (item.mode == Mode.VIDEO) {
-            request.addOption("-f", item.formatSelector?.takeIf { it.isNotBlank() } ?: videoSelector(prefs.videoQuality))
-            request.addOption("--merge-output-format", "mp4")
+            val ffmpeg = ffmpegBinary(context)
+            val single = item.formatSelector?.takeIf { it.isNotBlank() }
+                ?: videoSelector(prefs.videoQuality)
+            if (ffmpeg == null) {
+                // No merger on this device: take one stream that already carries
+                // both, rather than promising a merge that cannot happen.
+                val cap = prefs.videoQuality.toIntOrNull()
+                val height = if (cap == null || cap <= 0) "" else "[height<=$cap]"
+                request.addOption("-f", "b$height[vcodec^=avc1]/b$height/b")
+                update(item) {
+                    it.detail = "ffmpeg is missing on this phone, so this is a single-stream video"
+                }
+            } else {
+                request.addOption("-f", single)
+                request.addOption("--merge-output-format", "mp4/mkv")
+            }
         } else {
             request.addOption("-x")
             request.addOption("--audio-format", prefs.audioFormat)
@@ -344,6 +387,16 @@ object Engine {
             return
         }
 
+        val inspection = Media.inspect(produced, item.mode == Mode.VIDEO)
+        if (!inspection.ok) {
+            produced.delete()
+            update(item) {
+                it.status = Status.FAILED
+                it.detail = inspection.reason
+            }
+            return
+        }
+
         val uri = Media.publish(context, produced, item.mode == Mode.VIDEO, prefs.folderFor(item.mode))
         if (uri == null) {
             update(item) {
@@ -374,10 +427,11 @@ object Engine {
     private fun onLine(item: Item, line: String, progress: Float) {
         val clean = line.trim()
         if (clean.isEmpty()) return
-        synchronized(lock) {
-            item.log = (item.log + clean + "\n").takeLast(12000)
-        }
         val marker = "__YANK_TITLE__"
+        synchronized(lock) {
+            val forLog = if (clean.contains(marker)) clean.substringBefore(marker).trim() else clean
+            if (forLog.isNotEmpty()) item.log = (item.log + forLog + "\n").takeLast(12000)
+        }
         if (clean.contains(marker)) {
             val title = clean.substringAfter(marker).trim()
             if (title.isNotEmpty()) update(item) { it.title = title.take(160) }
@@ -397,24 +451,39 @@ object Engine {
     }
 
     /** yt-dlp's format string: mp4 video with m4a audio where possible, capped to the chosen height. */
+    /**
+     * yt-dlp merges the separate video and audio streams with ffmpeg. If that
+     * binary is missing the merge never happens, and what reaches the gallery is
+     * a still frame with no duration. So find out before starting.
+     */
+    fun ffmpegBinary(context: Context): File? = runCatching {
+        File(context.noBackupFilesDir, "youtubedl-android").walkTopDown()
+            .firstOrNull { it.isFile && it.name == "ffmpeg" }
+    }.getOrNull()
+
     fun videoSelector(quality: String): String {
         val cap = quality.toIntOrNull()
-        return if (cap == null || cap <= 0) {
-            "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
-        } else {
-            "bv*[height<=$cap][ext=mp4]+ba[ext=m4a]/b[height<=$cap][ext=mp4]/bv*[height<=$cap]+ba/b[height<=$cap]"
-        }
+        val height = if (cap == null || cap <= 0) "" else "[height<=$cap]"
+        // H.264 first: AV1 and VP9 inside MP4 are what phones play as a still frame
+        // with audio. Only fall back to them when the site has nothing H.264.
+        return "bv*$height[vcodec^=avc1]+ba[ext=m4a]/b$height[vcodec^=avc1]/bv*$height[vcodec^=avc1]+ba/b$height"
     }
 
     private fun newestFile(dir: File): File? = dir.listFiles()
         ?.filter { it.isFile && !it.name.startsWith(".") }
+        ?.filter { it.extension !in setOf("part", "ytdl", "temp", "tmp") }
+        // yt-dlp's per-format pieces look like "Title.f137.mp4": never publish one of those
+        ?.filter { !Regex(""".*\.f\d+\.[a-zA-Z0-9]+$""").matches(it.name) }
         ?.maxByOrNull { it.lastModified() }
 
     private fun failureDetail(output: String, exitCode: Int): String {
-        val lines = output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val lines = output.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.contains("__YANK_TITLE__") }
+            .toList()
         val error = lines.lastOrNull { it.startsWith("ERROR:") }
+            ?: lines.lastOrNull { it.contains("Traceback") || it.contains("Error:") }
             ?: lines.lastOrNull { it.startsWith("WARNING:") }
-            ?: lines.lastOrNull { it.contains("Traceback") || it.contains("Error") }
         return when {
             error != null -> Sites.explain(error.removePrefix("ERROR:").removePrefix("WARNING:").trim())
             exitCode != 0 -> "The download failed (exit $exitCode). Tap for the full log."

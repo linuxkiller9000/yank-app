@@ -37,4 +37,10 @@ Releases are published from this repository, and the app's update check reads th
 
 ## Licence
 
-GPLv3, because the app bundles youtubedl-android.
+GNU General Public License v3.0. The full text is in [LICENSE](LICENSE).
+
+The app bundles [youtubedl-android](https://github.com/yausername/youtubedl-android) and yt-dlp, both GPLv3, which is why Yank for Android is GPLv3 too.
+
+Prior work it learns from, credited rather than copied:
+
+- [media_downloader](https://github.com/MSC72m/media_downloader) (GPL-3.0) - the shape of the per-site handlers, the cookie handoff from an embedded browser, and the format-selection rules for video with audio.
