@@ -69,8 +69,12 @@ android {
     kotlinOptions { jvmTarget = "17" }
 
     packaging {
-        jniLibs { useLegacyPackaging = true }
-        resources { excludes += setOf("META-INF/*.kotlin_module") }
+        jniLibs {
+            useLegacyPackaging = true
+            // The engine (CPython + ffmpeg) ships as a downloadable pack, not in the APK.
+            excludes += setOf("**/libpython.zip.so", "**/libffmpeg.zip.so")
+        }
+        resources { excludes += setOf("META-INF/*.kotlin_module", "raw/ytdlp") }
     }
 
     testOptions { unitTests.isIncludeAndroidResources = true }

@@ -1,25 +1,29 @@
 package com.linuxkiller9000.yank
 
 import android.app.Application
-import com.yausername.ffmpeg.FFmpeg
-import com.yausername.youtubedl_android.YoutubeDL
-import kotlin.concurrent.thread
 
 class YankApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
         instance = this
-        thread(name = "yank-backend-init") {
-            try {
-                YoutubeDL.getInstance().init(this)
-                FFmpeg.getInstance().init(this)
-                ready = true
-                EngineUpdater.runIfDue(this, Prefs(this))
-            } catch (t: Throwable) {
-                initError = t.message ?: t.toString()
-            }
+        EnginePack.listeners.add {
+            if (EnginePack.state.phase == EnginePack.Phase.READY) markReady()
         }
+        if (EnginePack.isReady(this)) {
+            markReady()
+        } else {
+            // Usable straight away: the queue says the engine is arriving, and
+            // nothing hangs waiting for it.
+            EnginePack.ensure(this)
+        }
+    }
+
+    private fun markReady() {
+        if (ready) return
+        Runner.configure(this, EnginePack.root(this))
+        ready = Runner.available()
+        if (!ready) initError = "The media engine files are missing."
     }
 
     companion object {

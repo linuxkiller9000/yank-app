@@ -1,0 +1,121 @@
+package com.linuxkiller9000.yank
+
+import android.content.Context
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Runs yt-dlp through the bundled CPython, with the media engine unpacked in the
+ * app's own data directory instead of inside the APK. That is what keeps an
+ * update a few megabytes rather than sixty, and it lets the engine update on its
+ * own without touching the app.
+ */
+object Runner {
+
+    class Request(val url: String) {
+        private val args = mutableListOf<String>()
+        fun addOption(name: String) { args += name }
+        fun addOption(name: String, value: String) { args += name; args += value }
+        fun toArgs(): List<String> = args.toList()
+    }
+
+    data class Response(val out: String?, val exitCode: Int)
+
+    private val procs = ConcurrentHashMap<String, Process>()
+
+    @Volatile private var pythonBin = ""
+    @Volatile private var pythonHome = ""
+    @Volatile private var ffmpegDir = ""
+    @Volatile private var ytdlpPath = ""
+    @Volatile private var cacheDir = ""
+    @Volatile private var tmpDir = ""
+    @Volatile private var nativeDir = ""
+
+    fun configure(context: Context, engineRoot: File) {
+        nativeDir = context.applicationInfo.nativeLibraryDir
+        pythonBin = File(nativeDir, "libpython.so").absolutePath
+        pythonHome = File(engineRoot, "python").absolutePath
+        ffmpegDir = File(engineRoot, "ffmpeg").absolutePath
+        ytdlpPath = File(engineRoot, "yt-dlp").absolutePath
+        cacheDir = File(context.cacheDir, "yt-dlp-cache").apply { mkdirs() }.absolutePath
+        tmpDir = context.cacheDir.absolutePath
+    }
+
+    fun available(): Boolean =
+        pythonBin.isNotBlank() && File(pythonBin).isFile &&
+            File(ytdlpPath).isFile && File(pythonHome, "usr/lib").isDirectory &&
+            File(ffmpegDir, "usr/lib").isDirectory
+
+    private fun engineEnv(): Map<String, String> = mapOf(
+        "PYTHONHOME" to pythonHome,
+        "LD_LIBRARY_PATH" to "$pythonHome/usr/lib:$ffmpegDir/usr/lib",
+        "SSL_CERT_FILE" to "$pythonHome/usr/etc/tls/cert.pem",
+        "PATH" to "$nativeDir:/system/bin",
+        "TMPDIR" to tmpDir,
+        "HOME" to tmpDir,
+        "LANG" to "C.UTF-8"
+    )
+
+    fun version(): String {
+        if (!available()) return ""
+        return runCatching {
+            val builder = ProcessBuilder(listOf(pythonBin, ytdlpPath, "--version"))
+            builder.redirectErrorStream(true)
+            builder.environment().putAll(engineEnv())
+            val process = builder.start()
+            val text = process.inputStream.bufferedReader().use { it.readText() }.trim()
+            process.waitFor()
+            text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        }.getOrDefault("")
+    }
+
+    fun execute(request: Request, processId: String, onLine: (Float, Long, String) -> Unit): Response {
+        val argv = mutableListOf(pythonBin, ytdlpPath)
+        argv += listOf("--ffmpeg-location", ffmpegDir, "--cache-dir", cacheDir)
+        argv += request.toArgs()
+        argv += request.url
+        val builder = ProcessBuilder(argv)
+        builder.redirectErrorStream(true)
+        builder.environment().putAll(engineEnv())
+        val process = builder.start()
+        procs[processId] = process
+        val collected = StringBuilder()
+        return try {
+            process.inputStream.bufferedReader().forEachLine { line ->
+                if (collected.length < 200_000) collected.append(line).append('\n')
+                val percent = percentOf(line)
+                val bytes = sizeOf(line)
+                onLine(percent, bytes, line)
+            }
+            Response(collected.toString(), process.waitFor())
+        } finally {
+            procs.remove(processId)
+        }
+    }
+
+    fun destroy(processId: String) {
+        procs.remove(processId)?.let { runCatching { it.destroy() } }
+    }
+
+    /** "[download]  42.3% of 10.00MiB at 1.2MiB/s" -> 42.3 */
+    private fun percentOf(line: String): Float {
+        if (!line.contains("[download]")) return -1f
+        val match = Regex("""\s(\d{1,3}(?:\.\d+)?)%""").find(line) ?: return -1f
+        return match.groupValues[1].toFloatOrNull() ?: -1f
+    }
+
+    /** The total size on the same line, in bytes. */
+    private fun sizeOf(line: String): Long {
+        val match = Regex("""of\s+~?\s*([\d.]+)([KMGT]i?B)""").find(line) ?: return 0L
+        val value = match.groupValues[1].toDoubleOrNull() ?: return 0L
+        val unit = match.groupValues[2].first()
+        val factor = when (unit) {
+            'K' -> 1024.0
+            'M' -> 1024.0 * 1024
+            'G' -> 1024.0 * 1024 * 1024
+            'T' -> 1024.0 * 1024 * 1024 * 1024
+            else -> 1.0
+        }
+        return (value * factor).toLong()
+    }
+}

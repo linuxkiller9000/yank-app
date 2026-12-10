@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity() {
         restoreReadyUpdate()
         renderUpdate()
         EngineUpdater.listeners.add(engineListener)
+        EnginePack.listeners.add(engineListener)
         renderEngine()
         checkForUpdates(false)
     }
@@ -124,6 +125,10 @@ class MainActivity : AppCompatActivity() {
         engineProgress = findViewById(R.id.engine_progress)
         engineAction = findViewById(R.id.engine_action)
         engineRow.setOnClickListener {
+            if (!EnginePack.isReady(this)) {
+                EnginePack.ensure(this)
+                return@setOnClickListener
+            }
             if (EngineUpdater.state.phase == EngineUpdater.Phase.FAILED ||
                 EngineUpdater.state.phase == EngineUpdater.Phase.CURRENT ||
                 EngineUpdater.state.phase == EngineUpdater.Phase.UPDATED
@@ -215,6 +220,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderEngine() {
+        // Until the engine pack is here, that is the row's job: it is the one
+        // download standing between the app and a working download.
+        val pack = EnginePack.state
+        if (!EnginePack.isReady(this) && pack.phase != EnginePack.Phase.UNKNOWN) {
+            engineRow.visibility = View.VISIBLE
+            engineText.text = when (pack.phase) {
+                EnginePack.Phase.DOWNLOADING ->
+                    if (pack.total > 0) "Media engine ${pack.progress}% · ${Media.humanSize(pack.bytes)} of ${Media.humanSize(pack.total)}"
+                    else "Downloading the media engine…"
+                EnginePack.Phase.UNPACKING -> "Unpacking the media engine…"
+                EnginePack.Phase.FAILED -> pack.text
+                else -> pack.text.ifBlank { "Media engine" }
+            }
+            val busy = pack.phase == EnginePack.Phase.DOWNLOADING || pack.phase == EnginePack.Phase.UNPACKING
+            engineProgress.visibility = if (busy) View.VISIBLE else View.GONE
+            engineAction.visibility = if (busy) View.GONE else View.VISIBLE
+            engineAction.text = if (pack.phase == EnginePack.Phase.FAILED) "Retry" else "Check again"
+            return
+        }
         val state = EngineUpdater.state
         val show = state.phase != EngineUpdater.Phase.IDLE
         engineRow.visibility = if (show) View.VISIBLE else View.GONE

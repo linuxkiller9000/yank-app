@@ -1,15 +1,20 @@
 package com.linuxkiller9000.yank
 
 import android.content.Context
-import com.yausername.youtubedl_android.YoutubeDL
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * yt-dlp goes stale within weeks and YouTube stops working. So the engine is
- * checked on launch and updated without being asked, and the row always says
- * what happened and which version it moved from and to. Nothing is silent.
+ * yt-dlp goes stale within weeks and YouTube stops working. It now lives in the
+ * engine folder rather than inside the APK, so updating it is a three megabyte
+ * download in place, not an app install. The version it moved from and to is
+ * always shown.
  */
 object EngineUpdater {
+
+    private const val YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
 
     enum class Phase { IDLE, CHECKING, UPDATING, UPDATED, CURRENT, FAILED }
 
@@ -23,11 +28,8 @@ object EngineUpdater {
     @Volatile
     private var running = false
 
-    /** The yt-dlp version the app is actually running, or "" if it cannot be read yet. */
-    fun version(context: Context): String =
-        runCatching { YoutubeDL.getInstance().version(context) }.getOrNull().orEmpty()
+    fun version(context: Context): String = if (Runner.available()) Runner.version() else ""
 
-    /** Launch check. Skips if a check already happened in the last six hours. */
     fun runIfDue(context: Context, prefs: Prefs) {
         val sixHours = 6 * 60 * 60 * 1000L
         if (System.currentTimeMillis() - prefs.lastEngineCheck < sixHours) return
@@ -36,36 +38,66 @@ object EngineUpdater {
 
     fun run(context: Context, prefs: Prefs) {
         if (running) return
+        if (!EnginePack.isReady(context)) {
+            publish(State(Phase.FAILED, "The media engine is still downloading. Try again in a moment."))
+            return
+        }
         running = true
         prefs.lastEngineCheck = System.currentTimeMillis()
         val from = version(context)
         publish(State(Phase.CHECKING, "Checking the download engine…", from))
         Thread {
-            val attempt = runCatching {
-                YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
-            }
-            val to = version(context).ifBlank { from }
-            val next = attempt.fold(
-                onSuccess = { status ->
-                    if (status == YoutubeDL.UpdateStatus.DONE && to != from && from.isNotBlank()) {
-                        State(Phase.UPDATED, "Download engine updated: $from → $to", from, to)
-                    } else if (status == YoutubeDL.UpdateStatus.DONE) {
-                        State(Phase.UPDATED, "Download engine updated. Now on $to", from, to)
+            val next = try {
+                publish(State(Phase.UPDATING, "Downloading the latest yt-dlp…", from))
+                val target = File(EnginePack.root(context), "yt-dlp")
+                val fresh = File(EnginePack.root(context), "yt-dlp.new")
+                fetch(YTDLP_URL, fresh)
+                if (!fresh.isFile || fresh.length() < 1_000_000L) {
+                    fresh.delete()
+                    State(Phase.FAILED, "The yt-dlp download was empty. Tap to retry.", from)
+                } else {
+                    fresh.setExecutable(true)
+                    val backup = File(EnginePack.root(context), "yt-dlp.old")
+                    runCatching { backup.delete() }
+                    runCatching { target.renameTo(backup) }
+                    if (!fresh.renameTo(target)) {
+                        runCatching { backup.renameTo(target) }
+                        State(Phase.FAILED, "yt-dlp could not be replaced. Tap to retry.", from)
                     } else {
-                        State(Phase.CURRENT, "Download engine is current ($to)", from, to)
+                        runCatching { backup.delete() }
+                        val to = version(context).ifBlank { from }
+                        if (to.isNotBlank() && to != from) {
+                            State(Phase.UPDATED, "Download engine updated: $from → $to", from, to)
+                        } else {
+                            State(Phase.CURRENT, "Download engine is current (${to.ifBlank { from }})", from, to)
+                        }
                     }
-                },
-                onFailure = { t ->
-                    State(
-                        Phase.FAILED,
-                        "Engine update failed: ${t.message ?: "unknown error"}. Tap to retry.",
-                        from
-                    )
                 }
-            )
+            } catch (t: Throwable) {
+                State(Phase.FAILED, "Engine update failed: ${t.message ?: "unknown error"}. Tap to retry.", from)
+            }
             running = false
             publish(next)
         }.start()
+    }
+
+    private fun fetch(url: String, target: File) {
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000
+                readTimeout = 60000
+                instanceFollowRedirects = true
+            }
+            if (connection.responseCode !in 200..299) {
+                throw IllegalStateException("the server answered ${connection.responseCode}")
+            }
+            connection.inputStream.use { input ->
+                target.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
+            }
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     private fun publish(next: State) {

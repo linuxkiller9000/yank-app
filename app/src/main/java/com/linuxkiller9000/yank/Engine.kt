@@ -3,9 +3,6 @@ package com.linuxkiller9000.yank
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
-import com.yausername.youtubedl_android.YoutubeDLResponse
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -69,11 +66,11 @@ object Engine {
     }
 
     private fun probeUncached(url: String): List<Choice> {
-        val request = YoutubeDLRequest(url)
+        val request = Runner.Request(url)
         request.addOption("-J")
         request.addOption("--no-playlist")
         request.addOption("--no-warnings")
-        val response = YoutubeDL.getInstance().execute(request, "yank-probe-${System.nanoTime()}")
+        val response = Runner.execute(request, "yank-probe-${System.nanoTime()}") { _, _, _ -> }
         if (response.exitCode != 0) return emptyList()
         val raw = response.out ?: return emptyList()
         val start = raw.indexOf('{')
@@ -236,7 +233,7 @@ object Engine {
 
     fun cancel() {
         synchronized(activeProcesses) {
-            activeProcesses.forEach { runCatching { YoutubeDL.getInstance().destroyProcessById(it) } }
+            activeProcesses.forEach { runCatching { Runner.destroy(it) } }
             activeProcesses.clear()
         }
         synchronized(lock) {
@@ -303,7 +300,11 @@ object Engine {
         val deadline = System.currentTimeMillis() + 90_000
         while (!YankApp.ready && YankApp.initError == null && System.currentTimeMillis() < deadline) {
             synchronized(lock) {
-                items.firstOrNull { it.status == Status.QUEUED }?.detail = "Starting the download engine…"
+                items.firstOrNull { it.status == Status.QUEUED }?.detail = when {
+                    !EnginePack.isReady(YankApp.instance) && EnginePack.state.total > 0 ->
+                        "Waiting for the media engine (${EnginePack.state.progress}%)"
+                    else -> "Starting the download engine…"
+                }
             }
             notifyChange()
             Thread.sleep(400)
@@ -345,7 +346,7 @@ object Engine {
             if (stale.isFile) stale.delete()
         }
         val processId = "yank-${item.id}-${System.nanoTime()}"
-        val request = YoutubeDLRequest(target)
+        val request = Runner.Request(target)
         val profile = SiteProfiles.forUrl(item.url)
         profile?.userAgent?.let { request.addOption("--user-agent", it) }
         profile?.referer?.let { request.addOption("--referer", it) }
@@ -405,7 +406,7 @@ object Engine {
                 output = (response.out ?: "") + "\n" + item.log
             } else if (reason.contains("subtitle") && prefs.subtitles != "off") {
                 update(item) { it.detail = "Subtitles broke the merge. Downloading without them." }
-                val plain = YoutubeDLRequest(target)
+                val plain = Runner.Request(target)
                 plain.addOption("-f", item.formatSelector?.takeIf { it.isNotBlank() }
                     ?: videoSelector(prefs.videoQuality))
                 plain.addOption("--merge-output-format", "mp4/mkv")
@@ -420,7 +421,7 @@ object Engine {
                 output = (response.out ?: "") + "\n" + item.log
             } else if (formatGone && item.mode == Mode.VIDEO) {
                 update(item) { it.detail = "That quality is gone. Trying the best one left." }
-                val relaxed = YoutubeDLRequest(target)
+                val relaxed = Runner.Request(target)
                 relaxed.addOption("-f", "bv*+ba/b")
                 relaxed.addOption("--merge-output-format", "mp4/mkv")
                 relaxed.addOption("--no-playlist")
@@ -532,8 +533,8 @@ object Engine {
      * a still frame with no duration. So find out before starting.
      */
     fun ffmpegBinary(context: Context): File? = runCatching {
-        File(context.noBackupFilesDir, "youtubedl-android").walkTopDown()
-            .firstOrNull { it.isFile && it.name == "ffmpeg" }
+        File(EnginePack.root(context), "ffmpeg").walkTopDown()
+            .firstOrNull { it.isFile && it.name.startsWith("ffmpeg") && it.canExecute() }
     }.getOrNull()
 
     fun videoSelector(quality: String): String {
@@ -545,7 +546,7 @@ object Engine {
     }
 
     /** Subtitles are embedded into the video file, so it stays one file. */
-    private fun addSubtitleOptions(request: YoutubeDLRequest, prefs: Prefs) {
+    private fun addSubtitleOptions(request: Runner.Request, prefs: Prefs) {
         when (prefs.subtitles) {
             "english" -> {
                 request.addOption("--write-subs")
@@ -562,10 +563,10 @@ object Engine {
         }
     }
 
-    private fun runRequest(request: YoutubeDLRequest, processId: String, item: Item): YoutubeDLResponse {
+    private fun runRequest(request: Runner.Request, processId: String, item: Item): Runner.Response {
         activeProcesses.add(processId)
         return try {
-            YoutubeDL.getInstance().execute(request, processId) { progress, _, line ->
+            Runner.execute(request, processId) { progress, _, line ->
                 onLine(item, line, progress)
             }
         } finally {
@@ -578,12 +579,12 @@ object Engine {
      * like what was asked for. Official uploads win, and obvious re-uploads lose.
      */
     private fun bestMatch(query: String): String? {
-        val request = YoutubeDLRequest("ytsearch5:$query")
+        val request = Runner.Request("ytsearch5:$query")
         request.addOption("--flat-playlist")
         request.addOption("--no-warnings")
         request.addOption("-J")
         val response = runCatching {
-            YoutubeDL.getInstance().execute(request, "yank-match-${System.nanoTime()}")
+            Runner.execute(request, "yank-match-${System.nanoTime()}") { _, _, _ -> }
         }.getOrNull() ?: return null
         if (response.exitCode != 0) return null
         val entries = runCatching {
