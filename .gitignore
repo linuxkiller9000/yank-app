@@ -10,3 +10,6 @@ signing.properties
 *.iml
 __pycache__/
 *.pyc
+
+# The engine packs are build inputs, not source: fetch them with tools/fetch-engine-packs.sh
+app/src/main/jniLibs/*/libenginepack.so

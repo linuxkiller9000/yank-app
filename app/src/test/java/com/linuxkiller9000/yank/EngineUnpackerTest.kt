@@ -102,4 +102,25 @@ class EngineUnpackerTest {
         )
         dir.deleteRecursively()
     }
+
+    /**
+     * The pack stores symlinks as text: usr/lib/libz.so is a file containing
+     * "libz.so.1.3.1". Left alone, the linker cannot find libz.so.1, CPython's zlib
+     * module fails to load, zipimport cannot decompress and the engine never starts.
+     */
+    @Test
+    fun `symlinks stored as text are replaced by the real library`() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "yank-stubs-${System.nanoTime()}")
+        val lib = File(dir, "usr/lib").apply { mkdirs() }
+        File(lib, "libz.so.1.3.1").writeBytes(ByteArray(4096) { 7 })
+        File(lib, "libz.so.1").writeText("libz.so.1.3.1")
+        File(lib, "libz.so").writeText("libz.so.1.3.1")
+        File(lib, "libc.so").writeText("libc.so.6")
+        EngineUnpacker.resolveLinkStubs(dir)
+        assertEquals(4096L, File(lib, "libz.so.1").length())
+        assertEquals(4096L, File(lib, "libz.so").length())
+        // A link to something that is not in the pack is left as it was.
+        assertEquals("libc.so.6", File(lib, "libc.so").readText().trim())
+        dir.deleteRecursively()
+    }
 }

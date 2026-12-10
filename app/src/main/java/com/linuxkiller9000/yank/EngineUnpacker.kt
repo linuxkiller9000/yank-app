@@ -37,6 +37,7 @@ object EngineUnpacker {
                         dir.deleteRecursively()
                         dir.mkdirs()
                         unzipInto(staged, dir)
+                        resolveLinkStubs(dir)
                         python = dir
                     }
                     "ffmpeg.zip" -> {
@@ -44,6 +45,7 @@ object EngineUnpacker {
                         dir.deleteRecursively()
                         dir.mkdirs()
                         unzipInto(staged, dir)
+                        resolveLinkStubs(dir)
                         ffmpeg = dir
                     }
                     "yt-dlp" -> {
@@ -74,6 +76,29 @@ object EngineUnpacker {
                 file.parentFile?.mkdirs()
                 file.outputStream().use { out -> zip.copyTo(out, 128 * 1024) }
                 zip.closeEntry()
+            }
+        }
+    }
+
+    /**
+     * The pack was built from a Linux tree whose symlinks became plain text files:
+     * usr/lib/libz.so is a 13-byte file containing "libz.so.1.3.1", not a library.
+     * The dynamic linker then cannot find libz.so.1, so CPython's own zlib module
+     * fails to load, zipimport cannot decompress, and the interpreter dies before
+     * it can read yt-dlp. Anything that is really a link is replaced with a copy
+     * of the file it names.
+     */
+    internal fun resolveLinkStubs(dir: File) {
+        val bareName = Regex("^[A-Za-z0-9._+-]{1,120}$")
+        val files = dir.walkTopDown().filter { it.isFile && it.length() in 1..200 }.toList()
+        for (file in files) {
+            val text = runCatching { file.readText().trim() }.getOrNull() ?: continue
+            if (!bareName.matches(text)) continue
+            val target = File(file.parentFile, text)
+            if (target == file || !target.isFile || target.length() <= 200) continue
+            runCatching {
+                file.delete()
+                target.copyTo(file, overwrite = true)
             }
         }
     }

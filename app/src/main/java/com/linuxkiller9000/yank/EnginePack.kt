@@ -53,6 +53,18 @@ object EnginePack {
 
     fun marker(context: Context): File = File(root(context), "pack-$VERSION.done")
 
+    /**
+     * The pack that travels inside the APK as libenginepack.so, which the installer
+     * extracts to the native library folder. Null when this build has none, and the
+     * download path is used instead.
+     */
+    fun embeddedPack(context: Context): File? {
+        val dir = runCatching { context.applicationInfo?.nativeLibraryDir }.getOrNull().orEmpty()
+        if (dir.isBlank()) return null
+        val file = File(dir, "libenginepack.so")
+        return if (file.isFile && file.length() > 1_000_000L) file else null
+    }
+
     fun isReady(context: Context): Boolean = marker(context).isFile
 
     fun assetFor(context: Context): Asset? {
@@ -70,8 +82,11 @@ object EnginePack {
             publish(State(Phase.FAILED, "This phone's processor is not one Yank has an engine for."))
             return
         }
-        val cached = File(context.cacheDir, asset.name)
-        val cachedOk = cached.isFile && runCatching { sha256(cached) == asset.sha256 }.getOrDefault(false)
+        // The engine ships inside the APK now, so there is nothing to download:
+        // the pack is a native library the installer already put on disk.
+        val embedded = embeddedPack(context)
+        val cached = embedded ?: File(context.cacheDir, asset.name)
+        val cachedOk = cached.isFile && (embedded != null || runCatching { sha256(cached) == asset.sha256 }.getOrDefault(false))
         if (isReady(context) && !cachedOk) {
             publish(State(Phase.READY, "Media engine ready", 100))
             return
@@ -89,7 +104,7 @@ object EnginePack {
                         publish(State(Phase.DOWNLOADING, "Downloading the media engine", percent, done, total))
                     }
                     if (!cached.isFile) {
-                        publish(State(Phase.FAILED, "The media engine download did not finish. Tap retry."))
+                        publish(State(Phase.FAILED, "The media engine is missing from this install. Tap retry."))
                         return@Thread
                     }
                     if (sha256(cached) != asset.sha256) {
@@ -113,7 +128,7 @@ object EnginePack {
                     publish(State(Phase.FAILED, "$detail Tap retry."))
                     return@Thread
                 }
-                cached.delete()
+                if (embedded == null) cached.delete()
                 marker(context).writeText("${asset.name}\n${asset.sha256}\n$detail\n")
                 publish(State(Phase.READY, "Media engine ready ($detail)", 100, asset.bytes, asset.bytes))
             } catch (t: Throwable) {
