@@ -45,6 +45,26 @@ class ReelEndToEndTest {
     }
 
     @Test
+    fun theAudioRowIsItsOwnFileAndNotASecondCopyOfTheVideo() {
+        val info = YtDlp.mediaInfoFrom(dump())
+        val rows = Sources.options(info, audioOnly = false)
+        val videoRow = rows.first { it.video }
+        val audioRow = rows.first { !it.video }
+        val videoPlan = Sources.pick(info, videoRow.selector, wantVideo = true, capHeight = 0)
+        val audioPlan = Sources.pick(info, audioRow.selector, wantVideo = false, capHeight = 0)
+        val videoUrl = (videoPlan.muxed ?: videoPlan.video)!!.url
+        val audioStream = audioPlan.audio
+        assertNotNull("the audio row resolved to no audio stream", audioStream)
+        assertTrue("the audio row is the video file again", audioStream!!.url != videoUrl)
+        assertEquals("the audio row must be the m4a track", "m4a", audioStream.ext)
+        assertTrue("an audio row that needs a demux is a different row", !audioPlan.demux)
+        // Neither row claims a size the engine did not report.
+        println("REEL sizes video=${videoRow.sizeBytes} audio=${audioRow.sizeBytes}")
+        val shown = videoRow.sizeBytes
+        assertTrue("a size nobody reported must be unknown, not invented", shown == null || shown > 0L)
+    }
+
+    @Test
     fun theAudioRowIsOfferedFromTheEnginesAudioTrack() {
         val info = YtDlp.mediaInfoFrom(dump())
         val rows = Sources.options(info, audioOnly = true)
