@@ -73,12 +73,36 @@ object YtDlp {
         return false
     }
 
-    /** Pulls a newer payload once per process when the bundled one is too old. */
+    /** True when the bundled payload is too old for some sites and has not been refreshed. */
+    @Volatile
+    var stale = false
+        private set
+
+    /**
+     * Pulls a newer payload once per process when the bundled one is too old, and only on
+     * a connection he is not paying for by the megabyte. The payload is about 3.1 MB; on
+     * mobile data that is his decision, so the settings row offers it as one line and
+     * nothing is spent in the background.
+     */
     private fun refreshIfStale(context: Context, version: String) {
         if (updateTried || !isOlderThan(version, MIN_USEFUL)) return
         updateTried = true
-        runCatching {
+        stale = true
+        val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val metered = manager?.let { cm ->
+            runCatching { cm.isActiveNetworkMetered }.getOrDefault(true)
+        } ?: true
+        if (metered) {
+            // Not one byte without his say so.
+            return
+        }
+        val before = runCatching { YoutubeDL.version(context.applicationContext) }.getOrNull()
+        val result = runCatching {
             YoutubeDL.updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.STABLE)
+        }
+        val after = runCatching { YoutubeDL.version(context.applicationContext) }.getOrNull()
+        if (result.isSuccess && after != null && after != before) {
+            stale = isOlderThan(after, MIN_USEFUL)
         }
     }
 

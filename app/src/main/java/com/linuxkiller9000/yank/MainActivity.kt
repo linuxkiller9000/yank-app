@@ -674,7 +674,11 @@ class MainActivity : AppCompatActivity() {
                 state.phase == EngineUpdater.Phase.UPDATING -> "Updating yt-dlp…"
                 state.text.isNotBlank() && state.phase != EngineUpdater.Phase.IDLE -> state.text
                 // Nothing has asked the engine yet: say what it is, not a guess.
-                else -> YtDlp.describe() + ". Tap to update yt-dlp."
+                else -> YtDlp.describe() + if (YtDlp.stale) {
+                    ". Update available: about 3.1 MB. Tap to update, best on wifi."
+                } else {
+                    ". Tap to update yt-dlp."
+                }
             }
         }
         renderEngineStatus()
