@@ -407,13 +407,20 @@ object Sources {
             )
         }
 
-        if (out.isEmpty()) throw NotAvailable("This link has nothing Yank can fetch.")
+        if (out.isEmpty()) {
+            throw NotAvailable(
+                if (audioOnly) "This link has no separate audio. Pick a video format instead."
+                else "This link has nothing Yank can fetch."
+            )
+        }
         return out
     }
 
     private fun bestAudioFor(info: MediaInfo): MediaStream? {
         val all = info.audio()
-        if (all.isEmpty()) return info.muxed().maxByOrNull { it.height }
+        // No separate audio stream means no audio row. Offering the muxed video as
+        // "Audio only" would download the whole video under an audio label.
+        if (all.isEmpty()) return null
         // m4a first: it is the one that can be joined to a video without a re-encode.
         val aac = all.filter { it.isAac }.maxByOrNull { it.bitrateKbps }
         if (aac != null) return aac

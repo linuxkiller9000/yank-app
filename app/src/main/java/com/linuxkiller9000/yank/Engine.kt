@@ -270,15 +270,19 @@ object Engine {
                         it.detail = "Preparing…"
                     }
                     val lane_dir = File(root, "item-${item.id}").apply { mkdirs() }
+                    var finished = false
                     try {
                         downloadOne(context, prefs, lane_dir, item)
+                        finished = true
                     } catch (t: Throwable) {
                         update(item) {
                             it.status = Status.FAILED
                             it.detail = (t.message ?: "Download failed").take(140)
                         }
                     } finally {
-                        runCatching { lane_dir.deleteRecursively() }
+                        // A failed lane keeps its partial file and resume state, which
+                        // is the whole point of a retry. Only a finished one is cleared.
+                        if (finished) runCatching { lane_dir.deleteRecursively() }
                     }
                 }
             }.apply { name = "yank-lane-$lane"; start() }
@@ -315,7 +319,8 @@ object Engine {
     }
 
     private fun downloadOne(context: Context, prefs: Prefs, tmp: File, item: Item) {
-        tmp.listFiles()?.forEach { stale -> if (stale.isFile) stale.delete() }
+        // Whatever is already in the lane is a partial download from an earlier
+        // attempt at this same item, and it is what a retry resumes from.
         val listener = Native.Listener(
             onTitle = { title -> update(item) { it.title = title.take(160) } },
             onDetail = { text -> update(item) { it.detail = text.take(140) } },

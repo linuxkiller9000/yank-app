@@ -89,4 +89,16 @@ class SizesTest {
         println("SIZES 240p from bps = $size")
         assertTrue("240p should be about 2.3 MB, was $size", size != null && size in 2_000_000L..2_600_000L)
     }
+
+    // A link with no separate audio stream must not offer the video as "Audio only".
+    @Test
+    fun noAudioStreamMeansNoAudioRow() {
+        val muxed = MediaStream("https://example.invalid/m", MediaStream.Kind.MUXED, 360, "avc1", "mp4", 700, 5_000_000L)
+        val info = MediaInfo("t", "u", 60, listOf(muxed), emptyList(), "Site")
+        val refused = runCatching { Sources.options(info, audioOnly = true) }
+        println("OPTIONS audioOnly threw=" + (refused.exceptionOrNull()?.message ?: "nothing"))
+        assertTrue("an audio row was offered with no audio stream", refused.isFailure)
+        val both = Sources.options(info, audioOnly = false)
+        assertTrue("the video row disappeared", both.any { it.video })
+    }
 }
