@@ -53,4 +53,25 @@ class UpdateFeedTest {
         val (stableRelease, stableMessage) = UpdateChecker.choose(releases, "0.5.0", snapshotBuild = false, skipped = "")
         println("CHOOSE stable current=0.5.0 -> ${stableRelease?.version ?: "none"} :: $stableMessage")
     }
+
+    // The delta the phone should take, looked up exactly the way the app looks it up.
+    @Test
+    fun thePatchForAnInstalledBuildIsFoundInTheRealFeed() {
+        val releases = UpdateChecker.fetchAll("") ?: error("feed unreachable")
+        for (tag in listOf("snapshot-0.5.7", "snapshot-0.5.8")) {
+            val release = releases.firstOrNull { it.version == tag } ?: continue
+            println("PATCH $tag keys=" + release.patchUrls.keys.sorted())
+            for (from in listOf("0.5.6-snapshot.1", "0.5.7-snapshot.1")) {
+                val url = DeltaUpdate.patchUrl(release, from)
+                println("PATCH $tag from=$from -> ${url ?: "NO PATCH"}")
+            }
+            assertTrue(
+                "no patch found for the build before $tag",
+                DeltaUpdate.patchUrl(release, tag.removePrefix("snapshot-").let { v ->
+                    val parts = v.split('.').mapNotNull { it.toIntOrNull() }
+                    if (parts.size >= 3) "${parts[0]}.${parts[1]}.${parts[2] - 1}-snapshot.1" else v
+                }) != null
+            )
+        }
+    }
 }

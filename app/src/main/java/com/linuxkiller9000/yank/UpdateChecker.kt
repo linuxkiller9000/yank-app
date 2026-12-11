@@ -276,6 +276,33 @@ object UpdateChecker {
      * signing certificate as the copy already installed, and the size the release
      * said it would be. Returns null when it is good, or a reason when it is not.
      */
+    /** Copies the update file somewhere the user can install it from by hand. */
+    fun saveToDownloads(context: Context, file: File): String? = runCatching {
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/Yank")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val collection = android.provider.MediaStore.Downloads.getContentUri(
+            android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY
+        )
+        val uri = resolver.insert(collection, values) ?: return null
+        val written = resolver.openOutputStream(uri)?.use { out ->
+            file.inputStream().use { it.copyTo(out) }
+            true
+        } ?: false
+        if (!written) {
+            runCatching { resolver.delete(uri, null, null) }
+            return null
+        }
+        values.clear()
+        values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+        runCatching { resolver.update(uri, values, null, null) }
+        "Download/Yank/${file.name}"
+    }.getOrNull()
+
     fun verify(context: Context, file: File, release: Release, checkSize: Boolean = true): String? {
         if (!file.isFile || file.length() == 0L) return "The download was empty."
         if (checkSize && release.sizeBytes > 0 && file.length() != release.sizeBytes) {
@@ -330,6 +357,30 @@ object UpdateChecker {
         }
     }
 
+    /**
+     * Why Android would refuse this file, or null when it is a genuine upgrade.
+     * A snapshot's installed name and its tag are different strings, so the version
+     * code is the honest comparison.
+     */
+    fun versionBlocker(context: Context, file: File): String? {
+        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        val archive = context.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+            ?: return "That file is not a readable Android app."
+        if (archive.packageName != context.packageName) {
+            return "That file is a different app (${archive.packageName})."
+        }
+        val mine = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+            ?: return null
+        val newCode = archive.longVersionCode
+        val nowCode = mine.longVersionCode
+        return if (newCode <= nowCode) {
+            "Android will not install ${archive.versionName} over ${mine.versionName}: " +
+                "its version code is $newCode and the installed one is $nowCode."
+        } else {
+            null
+        }
+    }
+
     /** What happened when we tried to hand the file to Android's installer. */
     sealed class InstallResult {
         data object Opened : InstallResult()
@@ -341,6 +392,10 @@ object UpdateChecker {
         if (!file.isFile || file.length() == 0L) {
             return InstallResult.Failed("The downloaded file is gone. Tap retry to download it again.")
         }
+        // Android refuses to install an APK whose version code is not higher than the
+        // installed one, and it does it quietly from the user's side. Say it here.
+        val blocker = versionBlocker(context, file)
+        if (blocker != null) return InstallResult.Failed(blocker)
         if (!context.packageManager.canRequestPackageInstalls()) {
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

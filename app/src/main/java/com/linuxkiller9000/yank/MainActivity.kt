@@ -444,9 +444,13 @@ class MainActivity : AppCompatActivity() {
     private fun showItemDetails(item: Engine.Item) {
         val body = buildString {
             append(item.detail)
-            if (item.log.isNotBlank()) {
+            // The log usually starts with the same sentence the row already shows.
+            if (item.log.isNotBlank() && !item.log.trim().startsWith(item.detail.trim())) {
                 append("\n\n")
                 append(item.log.takeLast(4000))
+            } else if (item.log.isNotBlank() && item.log.trim().length > item.detail.trim().length) {
+                append("\n\n")
+                append(item.log.trim().removePrefix(item.detail.trim()).trim().takeLast(4000))
             }
         }
         val dialog = AlertDialog.Builder(this)
@@ -955,13 +959,35 @@ class MainActivity : AppCompatActivity() {
             resumeInstallAfterPermission = false
             if (UpdateBus.state == UpdateBus.State.READY) installUpdate()
         }
-        // An update that already went in leaves nothing to offer.
+        // An update that already went in leaves nothing to offer, and neither does a
+        // file that Android will not install over what is already here. Both are
+        // judged on the version code, not on two differently-shaped version names.
         val saved = prefs.readyUpdateVersion
-        if (saved.isNotBlank() &&
-            UpdateChecker.compare(UpdateChecker.currentVersion(this), saved) >= 0
-        ) {
-            prefs.readyUpdatePath = ""
-            prefs.readyUpdateVersion = ""
+        if (saved.isNotBlank()) {
+            val installed = UpdateChecker.currentVersion(this)
+            val path = prefs.readyUpdatePath
+            val blocker = if (path.isNotBlank()) {
+                val file = java.io.File(path)
+                if (file.isFile) UpdateChecker.versionBlocker(this, file) else "the file is gone"
+            } else {
+                "the file is gone"
+            }
+            if (UpdateChecker.compare(installed, saved) >= 0) {
+                prefs.readyUpdatePath = ""
+                prefs.readyUpdateVersion = ""
+                UpdateBus.reset()
+            } else if (blocker != null && UpdateBus.state == UpdateBus.State.READY) {
+                val kept = UpdateBus.file?.let { UpdateChecker.saveToDownloads(this, it) }
+                UpdateBus.publish(
+                    UpdateBus.State.FAILED,
+                    if (kept != null) {
+                        "Android would not take the update: $blocker Saved to $kept - open it from Files to install by hand."
+                    } else {
+                        "Android would not take the update: $blocker"
+                    },
+                    0, 0, 0
+                )
+            }
         }
     }
 
