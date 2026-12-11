@@ -34,6 +34,34 @@ object Aria2 {
     fun binary(context: Context): File? =
         File(context.applicationInfo.nativeLibraryDir, "libaria2c.so").takeIf { it.isFile }
 
+    /**
+     * The system trust store as one PEM file. Android keeps the roots in the
+     * AndroidCAStore keystore; aria2c ships with none of them, so without this every
+     * HTTPS link fails its certificate check even though the phone trusts the site.
+     * Written once and reused.
+     */
+    private fun caBundle(context: Context, work: File): File? {
+        val pem = File(work, "cacert.pem")
+        if (pem.isFile && pem.length() > 0L) return pem
+        return runCatching {
+            val store = java.security.KeyStore.getInstance("AndroidCAStore")
+            store.load(null, null)
+            val text = StringBuilder()
+            for (alias in java.util.Collections.list(store.aliases())) {
+                val certificate = store.getCertificate(alias) ?: continue
+                val body = android.util.Base64.encodeToString(certificate.encoded, android.util.Base64.NO_WRAP)
+                text.append("-----BEGIN CERTIFICATE-----\n")
+                body.chunked(64).forEach { text.append(it).append('\n') }
+                text.append("-----END CERTIFICATE-----\n")
+            }
+            if (text.isEmpty()) return null
+            val temp = File(work, "cacert.pem.tmp")
+            temp.writeText(text.toString())
+            if (!temp.renameTo(pem)) return null
+            pem.takeIf { it.length() > 0L }
+        }.getOrNull()
+    }
+
     fun isRunning(): Boolean = process?.isAlive == true
 
     fun lastError(): String? = failure
@@ -50,7 +78,7 @@ object Aria2 {
             val work = File(context.filesDir, "aria2").apply { mkdirs() }
             secret = java.util.UUID.randomUUID().toString().replace("-", "")
             port = freePort()
-            val command = listOf(
+            val command = mutableListOf(
                 binary.absolutePath,
                 "--enable-rpc",
                 "--rpc-listen-all=false",
@@ -67,6 +95,9 @@ object Aria2 {
                 "--console-log-level=warn",
                 "--quiet=true"
             )
+            // aria2c is built without a CA store, so every real HTTPS server looks like
+            // an unknown issuer to it. Hand it the phone's own roots.
+            caBundle(context, work)?.let { command.add("--ca-certificate=${it.absolutePath}") }
             try {
                 val started = ProcessBuilder(command)
                     .redirectErrorStream(true)
