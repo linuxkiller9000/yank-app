@@ -306,10 +306,13 @@ object Own {
         val html = page?.body.orEmpty()
         val title = meta(html, "og:title") ?: "Instagram post"
 
-        // A still post is decided structurally and only then: the page must carry a
-        // picture and no video markers at all. og:image on a reel is the poster frame, so
-        // this can never run as a fallback after a video attempt failed.
-        if (streams.isEmpty()) {
+        // The link decides first: only a /p/ link can be a still. A reel, a reels link, a
+        // tv link, a story or a bare shortcode is video or unknown, and a poster frame
+        // saved as the post is a silent wrong file. Then the page must carry a picture and
+        // no video markers at all, so this can never run as a fallback after a video
+        // attempt failed.
+        val stillLink = instagramStillLink(link)
+        if (streams.isEmpty() && stillLink) {
             val picture = instagramStill(html)
             if (picture != null) {
                 return MediaInfo(
@@ -327,7 +330,11 @@ object Own {
             // Every attempt has been checked for the post itself, not for words. Only now
             // is a sign-in worth mentioning, and only as an option.
             throw NotAvailable(
-                "No post data came back for that link. A private or age-gated post needs an optional sign-in under Preferences.",
+                if (stillLink) {
+                    "That post's page carried no video URL and no picture that could be proven a still, so nothing was saved."
+                } else {
+                    "No video URL came back for that post. A private or age-gated post needs an optional sign-in under Preferences."
+                },
                 trail = trace.joinToString("\n")
             )
         }
@@ -349,6 +356,26 @@ object Own {
      * be proven is not offered: a poster frame saved as if it were the video is worse
      * than an honest failure.
      */
+    /**
+     * Only a /p/ link can be a still.
+     *
+     * A reel's page looks exactly like a photo's to any page reader: it carries og:image
+     * (the poster frame) and often no video markers at all, because the video is fetched
+     * later by the app. So the link has to decide the kind. /reel/, /reels/ and /tv/ are
+     * video, full stop; a story has no post page; and a bare shortcode says nothing about
+     * the kind, so it is not guessed at.
+     */
+    internal fun instagramStillLink(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return false
+        val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+        val path = withScheme.substringAfter("://").substringBefore('?').substringBefore('#')
+        val parts = path.split('/').filter { it.isNotBlank() }
+        val afterHost = if (parts.isNotEmpty() && parts.first().contains('.')) parts.drop(1) else parts
+        if (afterHost.size != 2) return false
+        return afterHost[0].lowercase() == "p" && isShortcode(afterHost[1])
+    }
+
     internal fun instagramStill(html: String): String? {
         if (html.isBlank()) return null
         val videoMarkers = listOf("video_url", "video_versions", "\"is_video\":true", "playable_url", "video_dash_manifest")

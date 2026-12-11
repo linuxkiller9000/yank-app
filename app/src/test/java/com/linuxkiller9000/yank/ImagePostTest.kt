@@ -1,6 +1,7 @@
 package com.linuxkiller9000.yank
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -70,5 +71,30 @@ class ImagePostTest {
         assertEquals("png", Media.imageType(png))
         assertEquals("webp", Media.imageType(webp))
         assertNull("an error page is not a picture", Media.imageType(html))
+    }
+
+    @Test
+    fun onlyAPostLinkCanBeAStill() {
+        assertTrue(Own.instagramStillLink("https://www.instagram.com/p/CG0UU3ylXnv/"))
+        assertTrue(Own.instagramStillLink("instagram.com/p/CG0UU3ylXnv"))
+        assertTrue(Own.instagramStillLink("https://www.instagram.com/p/CG0UU3ylXnv/?utm_source=ig_web"))
+        assertFalse("a reel is video", Own.instagramStillLink("https://www.instagram.com/reel/Detn5t1oZio/"))
+        assertFalse("reels is video", Own.instagramStillLink("https://www.instagram.com/reels/Detn5t1oZio/"))
+        assertFalse("tv is video", Own.instagramStillLink("https://www.instagram.com/tv/CG0UU3ylXnv/"))
+        assertFalse("a share link says nothing yet", Own.instagramStillLink("https://www.instagram.com/share/reel/CG0UU3ylXnv/"))
+        assertFalse("a story has no post page", Own.instagramStillLink("https://www.instagram.com/stories/someone/3456789012345678901/"))
+        assertFalse("a bare shortcode is unknown", Own.instagramStillLink("CG0UU3ylXnv"))
+        assertFalse("a profile is not a post", Own.instagramStillLink("https://www.instagram.com/someone/"))
+        assertFalse(Own.instagramStillLink(""))
+    }
+
+    @Test
+    fun aReelsOwnPageCannotBecomeAPhoto() {
+        // The page captured from his phone: one og:image (the poster frame) and no video
+        // marker anywhere, because the video is fetched later by the app. The page reader
+        // cannot tell it from a photo, so the link has to.
+        val reelPage = page()
+        assertNotNull("the page alone looks like a still", Own.instagramStill(reelPage))
+        assertFalse("but the reel link is not still-eligible", Own.instagramStillLink("https://www.instagram.com/reel/Detn5t1oZio/"))
     }
 }
