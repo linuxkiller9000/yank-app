@@ -134,6 +134,10 @@ object Native {
         return Result(out, true, sidecars)
     }
 
+    /** The stream's own URL first, then every alternate it brought, no duplicates. */
+    internal fun fileUrls(stream: MediaStream): List<String> =
+        (listOf(stream.url) + stream.alternates).filter { it.isNotBlank() }.distinct()
+
     private fun transfer(
         stream: MediaStream,
         headers: Map<String, String>,
@@ -207,27 +211,49 @@ object Native {
             return
         }
 
-        if (path == "via aria2") {
-            val result = runCatching {
-                Aria2.download(context, stream.url, headers, dest, { p -> report(p.done, p.total, p.speedBps) }, { cancelRequested })
+        // One video can be published under several CDN hosts. A 403 from one of them
+        // says nothing about the others, so every URL the reader found gets a turn
+        // before the download is called failed.
+        val urls = fileUrls(stream)
+        var lastFailure: Throwable? = null
+        for ((index, url) in urls.withIndex()) {
+            if (cancelRequested) throw Net.Cancelled()
+            if (index > 0) {
+                dest.delete()
+                listener.onDetail("$label · that file URL was refused, trying another (${index + 1} of ${urls.size})")
             }
-            if (result.isSuccess) return
-            val failure = result.exceptionOrNull()
-            if (failure is Net.Cancelled) throw failure
-            // aria2 not delivering must never mean no file: finish it the built-in way.
-            dest.delete()
-            val why = (failure?.message ?: "unknown").take(60)
-            path = "via built-in (aria2: $why)"
-            lastPath = path
-            listener.onDetail("$label · aria2 stopped, finishing with the built-in transfer")
+            if (path.startsWith("via aria2")) {
+                val result = runCatching {
+                    Aria2.download(context, url, headers, dest, { p -> report(p.done, p.total, p.speedBps) }, { cancelRequested })
+                }
+                if (result.isSuccess) return
+                val failure = result.exceptionOrNull()
+                if (failure is Net.Cancelled) throw failure
+                // aria2 not delivering must never mean no file: finish it the built-in way.
+                dest.delete()
+                val why = (failure?.message ?: "unknown").take(60)
+                path = "via built-in (aria2: $why)"
+                lastPath = path
+                listener.onDetail("$label · aria2 stopped, finishing with the built-in transfer")
+            }
+            try {
+                Transfer.download(
+                    url = url,
+                    headers = headers,
+                    dest = dest,
+                    onProgress = { progress -> report(progress.done, progress.total, progress.speedBps) },
+                    cancelled = { cancelRequested }
+                )
+                return
+            } catch (cancelled: Net.Cancelled) {
+                throw cancelled
+            } catch (t: Throwable) {
+                lastFailure = t
+            }
         }
-
-        Transfer.download(
-            url = stream.url,
-            headers = headers,
-            dest = dest,
-            onProgress = { progress -> report(progress.done, progress.total, progress.speedBps) },
-            cancelled = { cancelRequested }
+        throw NotAvailable(
+            "Every file URL for this link was refused (${urls.size} tried). Last: " +
+                (lastFailure?.message ?: "no reason given")
         )
     }
 

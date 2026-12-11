@@ -18,7 +18,13 @@ data class MediaStream(
     val bitrateKbps: Int,
     val sizeBytes: Long?,
     /** True when the URL is an HLS playlist that has to be fetched piece by piece. */
-    val hls: Boolean = false
+    val hls: Boolean = false,
+    /**
+     * Other file URLs for the same stream. A site can list one video under several
+     * CDN hosts, and one host refusing the request is not the link being dead, so the
+     * transfer tries these in order before it reports a failure.
+     */
+    val alternates: List<String> = emptyList()
 ) {
     enum class Kind { MUXED, VIDEO, AUDIO }
 

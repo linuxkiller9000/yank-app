@@ -123,13 +123,18 @@ object Own {
             throw NotAvailable("TikTok did not put a video file in this page. It may need a fresh link.")
         }
 
-        val best = candidates.filter { it.url.isNotBlank() }.maxByOrNull { it.bitrateKbps }
+        val usable = candidates.filter { it.url.isNotBlank() }
+        val best = usable.maxByOrNull { it.bitrateKbps }
             ?: throw NotAvailable("TikTok did not put a video file in this page.")
+        // TikTok publishes the same file under several hosts, and the one the page
+        // names first is regularly the one that refuses an unsigned request. The rest
+        // travel with the stream so the transfer can try them.
+        val others = usable.filter { it.url != best.url }.map { it.url }.distinct()
         return MediaInfo(
             title = title,
             uploader = item?.optJSONObject("author")?.optString("uniqueId").orEmpty(),
             durationSec = duration,
-            streams = listOf(best),
+            streams = listOf(best.copy(alternates = others)),
             subtitles = emptyList(),
             site = "TikTok"
         )
@@ -240,6 +245,7 @@ object Own {
         val title = meta(html, "og:title") ?: meta(embed, "og:title") ?: "Instagram post"
 
         val streams = mutableListOf<MediaStream>()
+        val extraVersions = mutableListOf<String>()
         val video = regexFirst(html, """"video_url":"(.*?)"""")
             ?: meta(html, "og:video")
             ?: regexFirst(embed, """"video_url":"(.*?)"""")
@@ -266,6 +272,12 @@ object Own {
                         JSONObject(api.body).getJSONArray("items").optJSONObject(0)
                     }.getOrNull()
                     val versions = items?.optJSONArray("video_versions")
+                    if (versions != null) {
+                        for (i in 1 until versions.length()) {
+                            versions.optJSONObject(i)?.optString("url")?.takeIf { it.startsWith("http") }
+                                ?.let { extra -> extraVersions.add(unescape(extra)) }
+                        }
+                    }
                     if (versions != null && versions.length() > 0) {
                         val first = versions.optJSONObject(0)
                         val link = first?.optString("url").orEmpty()
@@ -294,11 +306,22 @@ object Own {
             throw NotAvailable("Instagram did not hand over a video for this post. It may be a photo post, or private.")
         }
 
+        // The same post is usually served under several CDN URLs across the embed, the
+        // page and the app API. Hand them all to the transfer as fallbacks.
+        val alsoSeen = listOfNotNull(
+            regexFirst(html, """"video_url":"(.*?)""""),
+            meta(html, "og:video"),
+            regexFirst(embed, """"video_url":"(.*?)""""),
+            meta(embed, "og:video")
+        ).map { unescape(it) }.filter { it.startsWith("http") } + extraVersions
+        val chosen = streams.first()
+        val extras = (alsoSeen + streams.drop(1).map { it.url })
+            .filter { it != chosen.url }.distinct()
         return MediaInfo(
             title = title,
             uploader = "",
             durationSec = 0,
-            streams = streams,
+            streams = listOf(chosen.copy(alternates = (chosen.alternates + extras).distinct())),
             subtitles = emptyList(),
             site = "Instagram"
         )
@@ -361,10 +384,24 @@ object Own {
             title = meta(html, "og:title") ?: "Facebook video",
             uploader = "",
             durationSec = 0,
-            streams = streams,
+            streams = withAlternates(streams),
             subtitles = emptyList(),
             site = "Facebook"
         )
+    }
+
+    /**
+     * When a page lists the same file under more than one URL, every stream carries the
+     * others as its alternates. A CDN refusing one URL is not the link being dead, and
+     * the transfer tries the rest before it reports a failure.
+     */
+    private fun withAlternates(streams: List<MediaStream>): List<MediaStream> {
+        if (streams.size < 2) return streams
+        val all = streams.map { it.url }.distinct()
+        return streams.map { stream ->
+            val others = all.filter { it != stream.url }
+            if (stream.alternates.isEmpty()) stream.copy(alternates = others) else stream
+        }
     }
 
     // ---- helpers ---------------------------------------------------------------
