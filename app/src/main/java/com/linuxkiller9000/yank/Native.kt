@@ -20,7 +20,13 @@ object Native {
         val onProgress: (Int) -> Unit
     )
 
-    class Result(val file: File, val video: Boolean, val sidecars: List<File> = emptyList())
+    class Result(
+        val file: File,
+        val video: Boolean,
+        val sidecars: List<File> = emptyList(),
+        /** A still picture: it goes to Pictures, and there is nothing to probe for video. */
+        val image: Boolean = false
+    )
 
     /** Set by the queue before a download starts; aria2 needs it to start its job. */
     @Volatile
@@ -88,6 +94,22 @@ object Native {
         val plan = Sources.pick(info, selector, wantVideo, cap)
         val name = safeName(info.title)
         val headers = mediaHeaders(target.url)
+
+        if (plan.image != null) {
+            val raw = File(tmp, "$name.picture")
+            transfer(plan.image, withStreamHeaders(headers, plan.image), raw, listener, "Downloading the picture", from = 0, to = 99)
+            val ext = Media.imageType(raw) ?: run {
+                raw.delete()
+                throw NotAvailable("That picture came back as something this phone cannot open, so nothing was saved.")
+            }
+            val out = File(tmp, "$name.$ext")
+            if (!raw.renameTo(out)) {
+                raw.copyTo(out, overwrite = true)
+                raw.delete()
+            }
+            if (out.length() <= 0L) throw NotAvailable("The picture download produced an empty file.")
+            return Result(out, false, emptyList(), image = true)
+        }
 
         if (plan.muxed != null) {
             val out = File(tmp, "$name.${plan.muxed.ext}")

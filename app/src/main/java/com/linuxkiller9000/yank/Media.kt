@@ -204,12 +204,73 @@ object Media {
                     val fixed = Native.safeName(stem) + if (ext.isBlank()) "" else "." + ext
                     if (fixed == name) continue
                     val uri = android.content.ContentUris.withAppendedId(collection, id)
-                    val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, fixed) }
-                    if (runCatching { resolver.update(uri, values, null, null) }.getOrDefault(0) > 0) renamed++
+                    // MediaStore does the rename on disk for us, and doing it through the
+                    // pending flag keeps the file and the row in step: if this fails, the
+                    // entry is left exactly as it was rather than pointing at a name that
+                    // is not there.
+                    val renamedOnDisk = runCatching {
+                        resolver.update(uri, ContentValues().apply {
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }, null, null)
+                        val changed = resolver.update(uri, ContentValues().apply {
+                            put(MediaStore.MediaColumns.DISPLAY_NAME, fixed)
+                        }, null, null)
+                        resolver.update(uri, ContentValues().apply {
+                            put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        }, null, null)
+                        changed > 0
+                    }.getOrDefault(false)
+                    if (renamedOnDisk) renamed++
                 }
             }
         }
         return renamed
+    }
+
+    /** What a downloaded picture actually is, read from its first bytes, not guessed. */
+    fun imageType(file: File): String? {
+        if (file.length() < 12) return null
+        val head = ByteArray(12)
+        return runCatching {
+            java.io.RandomAccessFile(file, "r").use { it.readFully(head) }
+            val jpg = (head[0].toInt() and 0xFF) == 0xFF && (head[1].toInt() and 0xFF) == 0xD8
+            val png = (head[0].toInt() and 0xFF) == 0x89 && head[1].toInt() == 0x50 &&
+                head[2].toInt() == 0x4E && head[3].toInt() == 0x47
+            val webp = String(head, 0, 4, Charsets.ISO_8859_1) == "RIFF" &&
+                String(head, 8, 4, Charsets.ISO_8859_1) == "WEBP"
+            val gif = String(head, 0, 3, Charsets.ISO_8859_1) == "GIF"
+            when {
+                jpg -> "jpg"
+                png -> "png"
+                webp -> "webp"
+                gif -> "gif"
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    /** A picture goes to the gallery's own place, not to Movies or Music. */
+    fun publishImage(context: Context, file: File, folder: String = "Pictures/Yank"): Uri? {
+        val resolver = context.contentResolver
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeFor(file.name))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return null
+        val written = runCatching {
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } != null
+        }.getOrDefault(false)
+        if (!written) {
+            runCatching { resolver.delete(uri, null, null) }
+            return null
+        }
+        values.clear()
+        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        runCatching { resolver.update(uri, values, null, null) }
+        return uri
     }
 
     fun mimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {

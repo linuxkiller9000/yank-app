@@ -31,7 +31,7 @@ data class MediaStream(
      */
     val headers: Map<String, String> = emptyMap()
 ) {
-    enum class Kind { MUXED, VIDEO, AUDIO }
+    enum class Kind { MUXED, VIDEO, AUDIO, IMAGE }
 
     val isAvc: Boolean get() = codec.startsWith("avc") || codec.startsWith("h264")
     val isAac: Boolean get() = ext == "m4a"
@@ -102,6 +102,8 @@ data class Plan(
     val audio: MediaStream?,
     val muxed: MediaStream?,
     val ext: String,
+    /** A still picture: the whole post is one image, so there is nothing to join. */
+    val image: MediaStream? = null,
     /** True when the only file is a video and the sound has to be taken out of it. */
     val demux: Boolean = false
 )
@@ -430,6 +432,20 @@ object Sources {
 
     fun options(info: MediaInfo, audioOnly: Boolean): List<Option> {
         val out = mutableListOf<Option>()
+        val picture = info.streams.firstOrNull { it.kind == MediaStream.Kind.IMAGE }
+        if (picture != null) {
+            // A post that is a picture has one thing to save, so it gets one row.
+            out.add(
+                Option(
+                    label = "Photo",
+                    detail = "the picture as the post serves it",
+                    selector = "i:0",
+                    video = false,
+                    sizeBytes = picture.sizeBytes
+                )
+            )
+            return out
+        }
         val muxable = info.audio().firstOrNull { it.isAac }
             ?: info.audio().firstOrNull { it.ext == "mp3" }
 
@@ -556,6 +572,11 @@ object Sources {
 
     fun pick(info: MediaInfo, selector: String?, wantVideo: Boolean, capHeight: Int): Plan {
         val wanted = selector?.trim().orEmpty()
+        if (wanted.startsWith("i:")) {
+            val picture = info.streams.firstOrNull { it.kind == MediaStream.Kind.IMAGE }
+                ?: throw NotAvailable("This post has no picture to save.")
+            return Plan(video = null, audio = null, muxed = null, ext = picture.ext, image = picture)
+        }
         if (!wantVideo) {
             if (wanted == "a:muxed") {
                 val single = info.muxed().maxByOrNull { it.height }

@@ -452,6 +452,24 @@ object Engine {
         }
 
         val produced = result.file
+        if (result.image) {
+            // A picture is not probed for a video track: it goes to the gallery's own place.
+            val picture = Media.publishImage(context, produced)
+            produced.delete()
+            if (picture == null) {
+                update(item) {
+                    it.status = Status.FAILED
+                    it.detail = "The picture downloaded, but could not be added to the gallery"
+                }
+                return
+            }
+            update(item) {
+                it.status = Status.SAVED
+                it.progress = 100
+                it.detail = "Saved to Pictures/Yank"
+            }
+            return
+        }
         val inspection = Media.inspect(produced, item.mode == Mode.VIDEO)
         if (!inspection.ok) {
             produced.delete()

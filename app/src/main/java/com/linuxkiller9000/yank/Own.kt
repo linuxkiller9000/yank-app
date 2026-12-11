@@ -306,6 +306,23 @@ object Own {
         val html = page?.body.orEmpty()
         val title = meta(html, "og:title") ?: "Instagram post"
 
+        // A still post is decided structurally and only then: the page must carry a
+        // picture and no video markers at all. og:image on a reel is the poster frame, so
+        // this can never run as a fallback after a video attempt failed.
+        if (streams.isEmpty()) {
+            val picture = instagramStill(html)
+            if (picture != null) {
+                return MediaInfo(
+                    title = title,
+                    uploader = "",
+                    durationSec = 0,
+                    streams = listOf(MediaStream(picture, MediaStream.Kind.IMAGE, 0, "", extOf(picture), 0, null)),
+                    subtitles = emptyList(),
+                    site = "Instagram"
+                )
+            }
+        }
+
         if (streams.isEmpty()) {
             // Every attempt has been checked for the post itself, not for words. Only now
             // is a sign-in worth mentioning, and only as an option.
@@ -322,6 +339,45 @@ object Own {
             subtitles = emptyList(),
             site = "Instagram"
         )
+    }
+
+    /**
+     * The picture, but only when the post really is a still.
+     *
+     * og:image is present on every post, including a reel where it is the poster frame,
+     * so this refuses whenever the page carries any sign of a video. A still that cannot
+     * be proven is not offered: a poster frame saved as if it were the video is worse
+     * than an honest failure.
+     */
+    internal fun instagramStill(html: String): String? {
+        if (html.isBlank()) return null
+        val videoMarkers = listOf("video_url", "video_versions", "\"is_video\":true", "playable_url", "video_dash_manifest")
+        if (videoMarkers.any { html.contains(it) }) return null
+        val picture = meta(html, "og:image") ?: return null
+        if (!picture.startsWith("http")) return null
+        return largestInstagramImage(html, picture)
+    }
+
+    /**
+     * The biggest copy of a picture the page offers. og:image is often a scaled preview,
+     * and the page sometimes carries the original beside it.
+     */
+    private fun largestInstagramImage(html: String, fallback: String): String {
+        val candidates = mutableListOf(fallback)
+        regexFirst(html, """"display_url":"(.*?)"""")?.let { candidates.add(unescape(it)) }
+        regexFirst(html, """"src":"(https:[^"]+?\.(?:jpg|jpeg|png|webp)[^"]*)"""")?.let { candidates.add(unescape(it)) }
+        return candidates.filter { it.startsWith("http") }
+            .maxByOrNull { it.length } ?: fallback
+    }
+
+    private fun extOf(url: String): String {
+        val path = url.substringBefore('?').lowercase()
+        return when {
+            path.endsWith(".png") -> "png"
+            path.endsWith(".webp") -> "webp"
+            path.endsWith(".heic") -> "heic"
+            else -> "jpg"
+        }
     }
 
     /** What the web app sends: the app id plus the fetch headers a browser adds itself. */
