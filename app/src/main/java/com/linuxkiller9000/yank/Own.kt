@@ -222,10 +222,27 @@ object Own {
     // ---- Instagram -------------------------------------------------------------
 
     private fun instagram(url: String): MediaInfo {
-        val code = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
-            ?: throw NotAvailable("That Instagram link does not point at a single post.")
-
-        val mediaId = shortcodeToId(code)
+        // A share link is a redirect, not a post: /share/... only says where to look, so it
+        // is followed first and the post is read from where it lands.
+        var link = url.trim()
+        var parsed = instagramPost(link)
+        if (parsed == null || parsed.second) {
+            val landed = runCatching { Net.get(link, webHeaders(link), 20000) }.getOrNull()?.url
+            if (landed != null && landed != link) {
+                link = landed
+                parsed = instagramPost(link) ?: parsed
+            }
+        }
+        val post = parsed
+            ?: throw NotAvailable(
+                "That link could not be read as an Instagram post. Paste the post's own link, or just its shortcode.",
+                routeRan = false
+            )
+        val code = post.first
+        val mediaId = post.third ?: shortcodeToId(code)
+        if (code.isEmpty() && mediaId == null) {
+            throw NotAvailable("That Instagram link has no post in it.")
+        }
         val trace = mutableListOf<String>()
         val streams = mutableListOf<MediaStream>()
 
@@ -249,26 +266,28 @@ object Own {
         // come first because a login interstitial is an HTML page, never JSON.
         if (mediaId != null) {
             take(
-                "json __a=1",
-                runCatching {
-                    Net.get("https://www.instagram.com/p/$code/?__a=1&__d=dis", webHeaders(url), 20000)
-                }.getOrNull()
-            )
-            take(
                 "api media info",
                 runCatching {
-                    Net.get("https://i.instagram.com/api/v1/media/$mediaId/info/", appHeaders(url), 20000)
+                    Net.get("https://i.instagram.com/api/v1/media/$mediaId/info/", appHeaders(link), 20000)
                 }.getOrNull()
             )
         }
-        take(
-            "embed",
-            runCatching {
-                Net.get("https://www.instagram.com/p/$code/embed/captioned/", webHeaders(url), 20000)
-            }.getOrNull()
-        )
+        if (code.isNotBlank()) {
+            take(
+                "json __a=1",
+                runCatching {
+                    Net.get("https://www.instagram.com/p/$code/?__a=1&__d=dis", webHeaders(link), 20000)
+                }.getOrNull()
+            )
+            take(
+                "embed",
+                runCatching {
+                    Net.get("https://www.instagram.com/p/$code/embed/captioned/", webHeaders(link), 20000)
+                }.getOrNull()
+            )
+        }
         val page = runCatching {
-            Net.get("https://www.instagram.com/p/$code/", webHeaders(url), 25000)
+            Net.get(if (code.isNotBlank()) "https://www.instagram.com/p/$code/" else link, webHeaders(link), 25000)
         }.getOrNull()
         take("page", page)
 
@@ -331,6 +350,53 @@ object Own {
         }
         return null
     }
+
+    /**
+     * A post out of any shape a share produces: /p/, /reel/, /reels/, /tv/, /share/,
+     * /stories/<user>/<id>, with or without a scheme, subdomain, query string, fragment
+     * or trailing slash, and a bare shortcode on its own.
+     *
+     * Returns (shortcode, needsFollowing, mediaId): a share link has no code of its own,
+     * a story has a numeric media id and no shortcode.
+     */
+    internal fun instagramPost(raw: String): Triple<String, Boolean, String?>? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+        val path = withScheme.substringAfter("://").substringBefore('?').substringBefore('#')
+        val parts = path.split('/').filter { it.isNotBlank() }
+        val afterHost = if (parts.isNotEmpty() && parts.first().contains('.')) parts.drop(1) else parts
+        if (afterHost.isEmpty()) return null
+        val kinds = setOf("p", "reel", "reels", "tv", "share", "stories")
+
+        val first = afterHost.first().lowercase()
+        if (first == "stories") {
+            // stories/<user>/<numeric id>
+            val id = afterHost.getOrNull(2)?.takeIf { it.all { c -> c.isDigit() } }
+            return Triple("", false, id)
+        }
+        if (first in kinds) {
+            var index = 1
+            // /share/reel/<code> names the kind twice.
+            if (first == "share" && afterHost.getOrNull(1)?.lowercase() in kinds) index = 2
+            val candidate = afterHost.getOrNull(index)
+            if (candidate == null) return Triple("", true, null)
+            if (isShortcode(candidate)) {
+                return Triple(candidate, first == "share", null)
+            }
+            // /share/<opaque token> is a redirect with nothing usable in the path.
+            return Triple("", true, null)
+        }
+        // A bare shortcode on its own, with no URL around it. A single path segment that
+        // looks like a shortcode is usually a profile name, so it is not guessed at.
+        if (afterHost.size == 1 && !trimmed.contains('/') && !trimmed.contains('.') && isShortcode(afterHost[0])) {
+            return Triple(afterHost[0], false, null)
+        }
+        return null
+    }
+
+    private fun isShortcode(text: String): Boolean =
+        text.length in 5..24 && text.all { it.isLetterOrDigit() || it == '_' || it == '-' }
 
     private fun shortcodeToId(code: String): String? {
         val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"

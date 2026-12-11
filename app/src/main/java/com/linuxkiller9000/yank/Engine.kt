@@ -429,7 +429,7 @@ object Engine {
                 it.log = buildString {
                     append(raw)
                     t.trail?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
-                    if (route.isNotBlank()) append("\n(route: ").append(route).append(")")
+                    if (t.routeRan && route.isNotBlank()) append("\n(route: ").append(route).append(")")
                 }
             }
             return

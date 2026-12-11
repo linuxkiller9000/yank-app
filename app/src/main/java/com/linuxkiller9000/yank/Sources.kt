@@ -111,7 +111,12 @@ data class Plan(
  * sentence; the trail, which can be several attempts long, goes to the copyable log so
  * a failure is one line on screen and full evidence behind COPY LOG.
  */
-class NotAvailable(message: String, val trail: String? = null) : Exception(message)
+class NotAvailable(
+    message: String,
+    val trail: String? = null,
+    /** False when the link never got as far as a reader, so a route line would mislead. */
+    val routeRan: Boolean = true
+) : Exception(message)
 
 /**
  * Turns a link into streams, and a chosen format back into the streams to fetch.
