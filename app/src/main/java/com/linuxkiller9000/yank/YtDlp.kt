@@ -146,8 +146,18 @@ object YtDlp {
             if (!ranged && !playlist) continue
             val link = format.optString("url", "")
             if (!link.startsWith("http")) continue
-            val vcodec = format.optString("vcodec", "none")
-            val acodec = format.optString("acodec", "none")
+            // yt-dlp leaves vcodec and acodec null for some progressive files (Instagram
+            // does this), while the file plainly has both tracks. Its own video_ext and
+            // audio_ext fields still say what is inside, so those decide when the codec
+            // names are missing.
+            val vcodecRaw = format.optString("vcodec", "none").ifBlank { "none" }
+            val acodecRaw = format.optString("acodec", "none").ifBlank { "none" }
+            val videoExt = format.optString("video_ext", "").ifBlank { "none" }
+            val audioExt = format.optString("audio_ext", "").ifBlank { "none" }
+            val hasVideo = vcodecRaw != "none" || videoExt != "none"
+            val hasAudio = acodecRaw != "none" || audioExt != "none"
+            val vcodec = if (vcodecRaw == "none" && videoExt != "none") "unknown" else vcodecRaw
+            val acodec = if (acodecRaw == "none" && audioExt != "none") "unknown" else acodecRaw
             val ext = format.optString("ext", "mp4")
             val size = format.optLong("filesize", 0L).takeIf { it > 0L }
                 ?: format.optLong("filesize_approx", 0L).takeIf { it > 0L }
@@ -158,11 +168,15 @@ object YtDlp {
             val height = format.optInt("height", 0)
             val tbr = format.optDouble("tbr", 0.0).toInt()
             val abr = format.optDouble("abr", 0.0).toInt()
+            // A progressive mp4 that yt-dlp labelled with neither codec still carries both
+            // tracks in practice (Instagram does exactly this), so an unlabelled video
+            // format is treated as one file with the sound inside rather than dropped.
+            val looksMuxed = hasVideo && (hasAudio || (vcodecRaw == "none" && audioExt == "none"))
             when {
-                vcodec != "none" && acodec != "none" -> muxed.add(
+                looksMuxed -> muxed.add(
                     MediaStream(link, MediaStream.Kind.MUXED, height, codecOf(vcodec), ext, tbr, size, playlist, emptyList(), headers)
                 )
-                vcodec == "none" && acodec != "none" -> audioOnly.add(
+                !hasVideo && hasAudio -> audioOnly.add(
                     MediaStream(link, MediaStream.Kind.AUDIO, 0, codecOf(acodec), ext, if (abr > 0) abr else tbr, size, playlist, emptyList(), headers)
                 )
             }
