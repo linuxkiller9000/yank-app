@@ -76,6 +76,21 @@ object Engine {
         return fresh
     }
 
+    /**
+     * The choices, and the reason when there are none. A screen that gets an empty
+     * list must never quietly download something instead: it has to say why.
+     */
+    fun probeExplained(url: String, context: Context? = null): Pair<List<Choice>, String?> {
+        val choices = probe(url, context)
+        if (choices.isNotEmpty()) return choices to null
+        val why = runCatching {
+            val audioOnly = SiteProfiles.isAudioOnly(url)
+            val options = Native.options(url, audioOnly)
+            if (options.isEmpty()) "This link offered no formats Yank can use." else "This link offered no formats Yank can use."
+        }.getOrElse { t -> t.message ?: "This link could not be read." }
+        return emptyList<Choice>() to why
+    }
+
     private const val PROBE_TTL_MS = 12 * 60 * 60 * 1000L
     private const val PROBE_KEEP_MS = 7 * 24 * 60 * 60 * 1000L
 

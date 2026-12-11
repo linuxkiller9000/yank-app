@@ -218,7 +218,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refresh() {
-        val queue = Engine.snapshot()
+        // Newest first: the thing he just started is the thing he needs to see, and a
+        // failure at the top is a log he can reach.
+        val queue = Engine.snapshot().asReversed()
         queueAdapter.submit(queue)
         val saved = queue.count { it.status == Engine.Status.SAVED }
         val failed = queue.count { it.status == Engine.Status.FAILED }
@@ -287,16 +289,25 @@ class MainActivity : AppCompatActivity() {
         readRow.visibility = View.VISIBLE
         readText.text = "Reading the link…"
         Thread {
-            val choices = try {
-                Engine.probe(link, this@MainActivity)
+            val explained = try {
+                Engine.probeExplained(link, this@MainActivity)
             } catch (t: Throwable) {
-                emptyList<Engine.Choice>()
+                emptyList<Engine.Choice>() to (t.message ?: "This link could not be read.")
             }
+            val choices = explained.first
+            val reason = explained.second
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 readRow.visibility = View.GONE
                 if (choices.isEmpty()) {
-                    queueDirect(link)
+                    // Nothing to choose from is a failure, not a decision: say what came
+                    // back and let him retry. Yank does not pick for him.
+                    AlertDialog.Builder(this)
+                        .setTitle("Nothing to pick from")
+                        .setMessage(reason ?: "This link offered nothing Yank could read.")
+                        .setPositiveButton("Try again") { _, _ -> resolveThenQueue(link) }
+                        .setNegativeButton("Close", null)
+                        .show()
                     return@runOnUiThread
                 }
                 FormatSheet.show(this, "What do you want from this link?", choices) { picked ->

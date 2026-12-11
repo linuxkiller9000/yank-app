@@ -262,6 +262,7 @@ object Own {
         if (video != null && video.startsWith("http")) {
             streams.add(MediaStream(unescape(video), MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
         }
+        var apiTrace = "no app API call"
         if (streams.isEmpty()) {
             val mediaId = shortcodeToId(code)
             if (mediaId != null) {
@@ -276,6 +277,11 @@ object Own {
                         20000
                     )
                 }.getOrNull()
+                apiTrace = if (api == null) {
+                    "app API: no answer"
+                } else {
+                    "app API: HTTP ${api.code}, ${describePage(api.body)}"
+                }
                 if (api != null && api.code in 200..299) {
                     val items = runCatching {
                         JSONObject(api.body).getJSONArray("items").optJSONObject(0)
@@ -312,7 +318,8 @@ object Own {
             val embedJar = headers("https://www.instagram.com/p/$code/embed/captioned/", Net.DESKTOP_UA)["Cookie"]
             val embedSent = if (embedJar.isNullOrBlank()) "no cookies" else "cookies sent (${embedJar.split(";").count { it.contains("=") }})"
             val state = "embed $embedSent: " + describePage(embed) +
-                "; page $pageSent: " + (if (page == null) "no answer" else "HTTP ${page.code}, ${describePage(html)}")
+                "; page $pageSent: " + (if (page == null) "no answer" else "HTTP ${page.code}, ${describePage(html)}") +
+                "; $apiTrace"
             if (cookie == null) {
                 throw NotAvailable("Instagram wants you signed in for this post. $state")
             }

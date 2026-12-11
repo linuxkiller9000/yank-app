@@ -92,8 +92,7 @@ object Aria2 {
                 "--allow-overwrite=true",
                 "--max-concurrent-downloads=3",
                 "--summary-interval=0",
-                "--console-log-level=warn",
-                "--quiet=true"
+                "--console-log-level=warn"
             )
             // aria2c is built without a CA store, so every real HTTPS server looks like
             // an unknown issuer to it. Hand it the phone's own roots.
@@ -104,17 +103,28 @@ object Aria2 {
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(File(work, "aria2.log")))
                     .start()
                 process = started
-                // Wait for the RPC port to answer before handing it any work.
+                // Wait for the RPC port to answer before handing it any work. Every call
+                // needs the token, including this one: without it aria2c answers with an
+                // error and the engine looks dead when it is running fine.
                 val deadline = System.currentTimeMillis() + 10_000
+                var why = "no answer"
                 while (System.currentTimeMillis() < deadline) {
                     if (!started.isAlive) break
-                    if (runCatching { call("aria2.getVersion", JSONArray(), 2000); true }.getOrDefault(false)) {
+                    val probe = runCatching { call("aria2.getVersion", JSONArray().put("token:$secret"), 2000) }
+                    if (probe.isSuccess) {
                         failure = null
                         return true
                     }
+                    why = probe.exceptionOrNull()?.let { t ->
+                        (t.message ?: "").ifBlank { t.javaClass.simpleName }
+                    } ?: "no answer"
                     Thread.sleep(150)
                 }
-                failure = "aria2c did not answer on its own port: " + tail(File(work, "aria2.log"))
+                val alive = started.isAlive
+                val exit = if (alive) "" else " (it exited with code ${runCatching { started.exitValue() }.getOrNull() ?: "unknown"})"
+                val log = File(work, "aria2.log")
+                val logTail = tail(log).ifBlank { if (log.length() == 0L) "the log is empty" else "the log has nothing readable" }
+                failure = "aria2c on port $port: $why; ${if (alive) "the process was still running" else "the process was gone$exit"}; log: $logTail"
                 runCatching { started.destroy() }
                 process = null
                 return false
