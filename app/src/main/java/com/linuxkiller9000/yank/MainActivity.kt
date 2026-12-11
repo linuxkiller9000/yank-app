@@ -427,17 +427,30 @@ class MainActivity : AppCompatActivity() {
                 append(item.log.trim().removePrefix(item.detail.trim()).trim().takeLast(4000))
             }
         }
+        val retryable = item.status == Engine.Status.FAILED
         val dialog = AlertDialog.Builder(this)
             .setTitle(item.title.ifBlank { "Download" })
             .setMessage(body)
-            .setPositiveButton("Close", null)
+            .setPositiveButton(if (retryable) "Retry" else "Close", null)
             .setNeutralButton("Copy log", null)
+            .setNegativeButton(if (retryable) "Close" else null, null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 val clipboard = getSystemService(ClipboardManager::class.java)
                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Yank log", body))
                 toast("Log copied.")
+            }
+            if (retryable) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    dialog.dismiss()
+                    if (Engine.retry(item.id)) {
+                        DownloadService.start(this)
+                        refresh()
+                    } else {
+                        toast("That one is not failed any more.")
+                    }
+                }
             }
         }
         dialog.show()

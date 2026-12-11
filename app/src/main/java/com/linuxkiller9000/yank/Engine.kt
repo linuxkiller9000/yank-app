@@ -263,6 +263,21 @@ object Engine {
         notifyChange()
     }
 
+    /** Queue one failed item again, from its own dialog rather than a bulk button. */
+    fun retry(id: Long): Boolean {
+        var found = false
+        synchronized(lock) {
+            items.firstOrNull { it.id == id && it.status == Status.FAILED }?.let {
+                it.status = Status.QUEUED
+                it.progress = 0
+                it.detail = "Queued again"
+                found = true
+            }
+        }
+        if (found) notifyChange()
+        return found
+    }
+
     fun removeSaved() {
         synchronized(lock) { items.removeAll { it.status == Status.SAVED } }
         notifyChange()
