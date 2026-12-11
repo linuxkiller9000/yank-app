@@ -216,6 +216,15 @@ object Own {
             ?: throw NotAvailable("That Instagram link does not point at a single post.")
 
         val cookie = cookies(url)
+        // The embed page serves a public post's media with no sign-in, so it is tried
+        // before the full page. A private post still needs cookies.
+        val embed = runCatching {
+            Net.get(
+                "https://www.instagram.com/p/$code/embed/captioned/",
+                headers(url, Net.DESKTOP_UA),
+                20000
+            )
+        }.getOrNull()?.body.orEmpty()
         val page = runCatching {
             Net.get(
                 "https://www.instagram.com/p/$code/",
@@ -228,10 +237,13 @@ object Own {
         }.getOrNull()
 
         val html = page?.body.orEmpty()
-        val title = meta(html, "og:title") ?: "Instagram post"
+        val title = meta(html, "og:title") ?: meta(embed, "og:title") ?: "Instagram post"
 
         val streams = mutableListOf<MediaStream>()
-        val video = regexFirst(html, """"video_url":"(.*?)"""") ?: meta(html, "og:video")
+        val video = regexFirst(html, """"video_url":"(.*?)"""")
+            ?: meta(html, "og:video")
+            ?: regexFirst(embed, """"video_url":"(.*?)"""")
+            ?: meta(embed, "og:video")
         if (video != null && video.startsWith("http")) {
             streams.add(MediaStream(unescape(video), MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
         }
@@ -306,7 +318,12 @@ object Own {
     // ---- Facebook --------------------------------------------------------------
 
     private fun facebook(url: String): MediaInfo {
+        // The public player embed serves a post's video with no sign-in at all, which
+        // is how a public post should work. The page itself comes second.
+        val embed = "https://www.facebook.com/plugins/video.php?href=" +
+            java.net.URLEncoder.encode(url, "UTF-8") + "&show_text=false"
         val attempts = listOf(
+            embed,
             url,
             url.replace("://www.facebook.com", "://mbasic.facebook.com")
                 .replace("://facebook.com", "://mbasic.facebook.com")
@@ -374,7 +391,16 @@ object Own {
     private fun regexFirst(html: String, pattern: String): String? =
         runCatching { Regex(pattern).find(html)?.groupValues?.get(1) }.getOrNull()
 
+    /**
+     * A media URL out of a page is written for JSON or for HTML, not for a request.
+     * A leftover &amp; or \u0026 sends the fetch to a different path, and the CDN
+     * answers 403 to a URL it never signed.
+     */
     private fun unescape(text: String): String = text
+        .replace("\\u0026", "&")
+        .replace("\\u003d", "=")
+        .replace("\\/", "/")
+        .replace("&amp;", "&")
         .replace("\\u002F", "/")
         .replace("\\u002f", "/")
         .replace("\\u0026", "&")

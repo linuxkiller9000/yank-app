@@ -266,6 +266,11 @@ object Native {
             else -> null
         }
         referer?.let { map["Referer"] = it }
+        // A CDN checks the session of the site it serves, not its own host, so the
+        // cookie is asked for under the site's domain. Without this the TikTok CDN
+        // answers 403 to a file URL the reader had just been given.
+        val cookieUrl = referer ?: pageUrl
+        Sources.cookieFor?.invoke(cookieUrl)?.takeIf { it.isNotBlank() }?.let { map["Cookie"] = it }
         return map
     }
 
