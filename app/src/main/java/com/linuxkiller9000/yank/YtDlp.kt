@@ -63,18 +63,27 @@ object YtDlp {
      */
     fun info(url: String): MediaInfo {
         val context = appContext ?: throw NotAvailable("The engine is not attached yet.")
-        val json = runCatching { JSONObject(extract(context, url)) }.getOrElse { t ->
-            throw NotAvailable((t.message ?: "yt-dlp could not read that link").take(200))
+        return mediaInfoFrom(extract(context, url))
+    }
+
+    /** The engine's own JSON as the app's MediaInfo. Pure, so it can be tested. */
+    internal fun mediaInfoFrom(dump: String): MediaInfo {
+        val json = runCatching { JSONObject(dump) }.getOrElse { t ->
+            throw NotAvailable((t.message ?: "yt-dlp did not return readable data").take(200))
         }
         val formats = json.optJSONArray("formats") ?: JSONArray()
         val muxed = mutableListOf<MediaStream>()
         val audioOnly = mutableListOf<MediaStream>()
         for (i in 0 until formats.length()) {
             val format = formats.optJSONObject(i) ?: continue
-            // Ranged HTTP only: an HLS or DASH manifest is not a file Yank can hand to
-            // the transfer, and both would need a join it cannot do.
+            // Ranged HTTP goes straight to the transfer. An HLS playlist is fetched
+            // piece by piece and remuxed, which is a path this app already has, so it is
+            // kept and marked. DASH is not: its audio and video are separate tracks and
+            // there is no encoder here to join them.
             val protocol = format.optString("protocol", "")
-            if (!protocol.startsWith("http")) continue
+            val ranged = protocol.startsWith("http")
+            val playlist = protocol.startsWith("m3u8")
+            if (!ranged && !playlist) continue
             val link = format.optString("url", "")
             if (!link.startsWith("http")) continue
             val vcodec = format.optString("vcodec", "none")
@@ -91,10 +100,10 @@ object YtDlp {
             val abr = format.optDouble("abr", 0.0).toInt()
             when {
                 vcodec != "none" && acodec != "none" -> muxed.add(
-                    MediaStream(link, MediaStream.Kind.MUXED, height, codecOf(vcodec), ext, tbr, size, false, emptyList(), headers)
+                    MediaStream(link, MediaStream.Kind.MUXED, height, codecOf(vcodec), ext, tbr, size, playlist, emptyList(), headers)
                 )
                 vcodec == "none" && acodec != "none" -> audioOnly.add(
-                    MediaStream(link, MediaStream.Kind.AUDIO, 0, codecOf(acodec), ext, if (abr > 0) abr else tbr, size, false, emptyList(), headers)
+                    MediaStream(link, MediaStream.Kind.AUDIO, 0, codecOf(acodec), ext, if (abr > 0) abr else tbr, size, playlist, emptyList(), headers)
                 )
             }
         }

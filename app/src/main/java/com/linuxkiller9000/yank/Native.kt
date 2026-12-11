@@ -100,6 +100,26 @@ object Native {
             return Result(out, wantVideo)
         }
 
+        if (!wantVideo && plan.demux && plan.muxed != null) {
+            // The only file is a video with the sound inside it. Fetch it, then take the
+            // audio track out with the framework's own demuxer: no encoder, no size.
+            val video = File(tmp, "$name.source.${plan.muxed.ext}")
+            transfer(plan.muxed, withStreamHeaders(headers, plan.muxed), video, listener, "Downloading", from = 0, to = 88)
+            listener.onDetail("Taking the sound out of the video…")
+            listener.onProgress(92)
+            val raw = File(tmp, "$name.sound")
+            val ext = Media.stripAudio(video, raw)
+            video.delete()
+            if (ext == null) throw NotAvailable("That file had no audio track in it, so there was no sound to save.")
+            val out = File(tmp, "$name.$ext")
+            if (!raw.renameTo(out)) {
+                raw.copyTo(out, overwrite = true)
+                raw.delete()
+            }
+            listener.onProgress(99)
+            return Result(out, false)
+        }
+
         if (!wantVideo) {
             val audio = plan.audio ?: throw NotAvailable("This link has no audio stream Yank can fetch.")
             val out = File(tmp, "$name.${audio.ext}")

@@ -1,6 +1,7 @@
 package com.linuxkiller9000.yank
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -92,13 +93,24 @@ class SizesTest {
 
     // A link with no separate audio stream must not offer the video as "Audio only".
     @Test
-    fun noAudioStreamMeansNoAudioRow() {
+    fun aLinkWithOnlyAVideoOffersItsSoundThroughTheDemux() {
         val muxed = MediaStream("https://example.invalid/m", MediaStream.Kind.MUXED, 360, "avc1", "mp4", 700, 5_000_000L)
         val info = MediaInfo("t", "u", 60, listOf(muxed), emptyList(), "Site")
-        val refused = runCatching { Sources.options(info, audioOnly = true) }
-        println("OPTIONS audioOnly threw=" + (refused.exceptionOrNull()?.message ?: "nothing"))
-        assertTrue("an audio row was offered with no audio stream", refused.isFailure)
+        // No separate audio track, so the sound can only come out of the video itself.
+        val audio = Sources.options(info, audioOnly = true)
+        assertEquals(1, audio.size)
+        assertEquals("a:muxed", audio.first().selector)
+        val plan = Sources.pick(info, audio.first().selector, wantVideo = false, capHeight = 0)
+        assertTrue("the plan must demux the video, not pretend it is audio", plan.demux)
+        assertNotNull(plan.muxed)
         val both = Sources.options(info, audioOnly = false)
         assertTrue("the video row disappeared", both.any { it.video })
+    }
+
+    @Test
+    fun aLinkWithNothingAtAllIsRefused() {
+        val info = MediaInfo("t", "u", 60, emptyList(), emptyList(), "Site")
+        assertTrue(runCatching { Sources.options(info, audioOnly = true) }.isFailure)
+        assertTrue(runCatching { Sources.options(info, audioOnly = false) }.isFailure)
     }
 }

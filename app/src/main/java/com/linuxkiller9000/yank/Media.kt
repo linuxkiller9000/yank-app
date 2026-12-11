@@ -2,10 +2,15 @@ package com.linuxkiller9000.yank
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
 import android.net.Uri
 import android.provider.MediaStore
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 
 object Media {
@@ -120,6 +125,76 @@ object Media {
         "webm" -> "video/webm"
         "mkv" -> "video/x-matroska"
         else -> "application/octet-stream"
+    }
+
+    /**
+     * The sound out of a file that carries a picture too.
+     *
+     * MediaExtractor hands over the encoded audio samples and MediaMuxer writes them
+     * into a container of their own; nothing is decoded and nothing is re-encoded, so
+     * this is a demux rather than a transcode. It is the framework's own code, which is
+     * why it costs the APK nothing and works on sites whose only file is a video with
+     * the sound inside it.
+     *
+     * Returns the extension of what it wrote ("m4a" for AAC and MP3, "webm" for Opus
+     * and Vorbis), or null when the file has no audio track at all.
+     */
+    fun stripAudio(input: File, output: File): String? {
+        val extractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        var started = false
+        return try {
+            extractor.setDataSource(input.absolutePath)
+            var track = -1
+            var mime = ""
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val candidate = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (candidate.startsWith("audio/")) {
+                    track = i
+                    mime = candidate
+                    break
+                }
+            }
+            if (track < 0) return null
+            extractor.selectTrack(track)
+            val format = extractor.getTrackFormat(track)
+            val webm = mime.contains("opus", true) || mime.contains("vorbis", true)
+            muxer = MediaMuxer(
+                output.absolutePath,
+                if (webm) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+                else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            )
+            val outTrack = muxer.addTrack(format)
+            muxer.start()
+            started = true
+            val buffer = ByteBuffer.allocateDirect(256 * 1024)
+            val info = MediaCodec.BufferInfo()
+            while (true) {
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) break
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = extractor.sampleTime
+                info.flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+                    MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else {
+                    0
+                }
+                muxer.writeSampleData(outTrack, buffer, info)
+                if (!extractor.advance()) break
+            }
+            muxer.stop()
+            started = false
+            if (webm) "webm" else "m4a"
+        } catch (t: Throwable) {
+            null
+        } finally {
+            if (started) runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+            runCatching { extractor.release() }
+            if (output.length() == 0L) output.delete()
+        }
     }
 
     fun humanSize(bytes: Long): String = when {

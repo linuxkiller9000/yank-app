@@ -74,7 +74,9 @@ class RouterTest {
         val r = route("https://example.com/some/video")
         assertEquals(Router.Path.UNSUPPORTED, r.path)
         assertTrue("reason should name the host: ${r.reason}", r.reason.contains("example.com"))
-        assertTrue("reason should carry the engine failure: ${r.reason}", r.reason.contains("python would not start"))
+        // The engine's own probe runs at launch in this JVM too, so the detail is
+        // whatever it reported; what matters is that the row carries it.
+        assertTrue("reason should carry the engine failure: ${r.reason}", r.reason.contains("yt-dlp did not start"))
         assertEquals("none", r.transfer)
         YtDlp.setStateForTest(YtDlp.State.NotReady)
     }

@@ -93,7 +93,15 @@ object FormatSheet {
      */
     private fun footer(context: Context, choices: List<Engine.Choice>): TextView = TextView(context).apply {
         val prefs = Prefs(context)
-        val folder = prefs.folderFor(if (choices.any { it.mode == Engine.Mode.VIDEO }) Engine.Mode.VIDEO else Engine.Mode.AUDIO)
+        // Both destinations, because which one a file lands in is decided by the row
+        // he taps here, not by a setting somewhere else.
+        val hasVideo = choices.any { it.mode == Engine.Mode.VIDEO }
+        val hasAudio = choices.any { it.mode == Engine.Mode.AUDIO }
+        val folder = when {
+            hasVideo && hasAudio -> prefs.videoFolder + " for video, " + prefs.audioFolder + " for audio"
+            hasVideo -> prefs.videoFolder
+            else -> prefs.audioFolder
+        }
         val free = runCatching {
             val stat = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().absolutePath)
             stat.availableBytes

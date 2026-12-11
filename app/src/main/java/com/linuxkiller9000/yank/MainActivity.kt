@@ -37,14 +37,10 @@ class MainActivity : AppCompatActivity() {
     private val queueAdapter = QueueAdapter()
     private val historyAdapter = HistoryAdapter { openEntry(it) }
 
-    private var mode = Engine.Mode.AUDIO
     private var pendingClipboard: String? = null
 
     private lateinit var pageQueue: View
     private lateinit var pageHistory: View
-    private lateinit var modeAudio: TextView
-    private lateinit var modeVideo: TextView
-    private lateinit var modeChip: TextView
     private lateinit var folderPath: TextView
     private lateinit var linksInput: EditText
     private lateinit var clipboardRow: LinearLayout
@@ -93,9 +89,8 @@ class MainActivity : AppCompatActivity() {
         )
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        mode = prefs.mode
         bind()
-        renderMode()
+        renderFolders()
         showPage(0)
         handleIntent(intent)
         refresh()
@@ -110,9 +105,6 @@ class MainActivity : AppCompatActivity() {
     private fun bind() {
         pageQueue = findViewById(R.id.page_queue)
         pageHistory = findViewById(R.id.page_history)
-        modeAudio = findViewById(R.id.mode_audio)
-        modeVideo = findViewById(R.id.mode_video)
-        modeChip = findViewById(R.id.mode_chip)
         folderPath = findViewById(R.id.folder_path)
         linksInput = findViewById(R.id.links_input)
         clipboardRow = findViewById(R.id.clipboard_row)
@@ -158,8 +150,6 @@ class MainActivity : AppCompatActivity() {
         historyList.layoutManager = LinearLayoutManager(this)
         historyList.adapter = historyAdapter
 
-        modeAudio.setOnClickListener { setMode(Engine.Mode.AUDIO) }
-        modeVideo.setOnClickListener { setMode(Engine.Mode.VIDEO) }
         findViewById<View>(R.id.start_button).setOnClickListener { startDownloads() }
         findViewById<View>(R.id.retry_failed).setOnClickListener { retryFailed() }
         findViewById<View>(R.id.browse_button).setOnClickListener { chooseFolder() }
@@ -181,26 +171,13 @@ class MainActivity : AppCompatActivity() {
         navHistory.setOnClickListener { showPage(1) }
     }
 
-    private fun setMode(next: Engine.Mode) {
-        mode = next
-        prefs.mode = next
-        renderMode()
-    }
-
-    private fun renderMode() {
-        val audio = mode == Engine.Mode.AUDIO
-        modeAudio.setBackgroundResource(if (audio) R.drawable.bg_segment_active else 0)
-        modeVideo.setBackgroundResource(if (audio) 0 else R.drawable.bg_segment_active)
-        val active = ContextCompat.getColor(this, R.color.text_primary)
-        val idle = ContextCompat.getColor(this, R.color.text_secondary)
-        modeAudio.setTextColor(if (audio) active else idle)
-        modeVideo.setTextColor(if (audio) idle else active)
-        modeChip.text = if (audio) {
-            "M4A (AAC) · best the site offers"
-        } else {
-            "MP4 · ${if (prefs.videoQuality == "best") "BEST" else prefs.videoQuality + "P"}"
-        }
-        folderPath.text = prefs.folderFor(mode)
+    /**
+     * There is no audio-or-video switch any more: the format sheet is where the choice
+     * is made, and the row picked decides where the file goes. This only says where
+     * each kind lands.
+     */
+    private fun renderFolders() {
+        folderPath.text = prefs.audioFolder + " · " + prefs.videoFolder
     }
 
     private fun showPage(index: Int) {
@@ -284,7 +261,7 @@ class MainActivity : AppCompatActivity() {
             resolveThenQueue(urls.first())
             return
         }
-        val added = Engine.enqueue(urls, mode)
+        val added = Engine.enqueueAuto(urls, this)
         if (added == 0) {
             toast("Those links are already queued.")
             return
@@ -330,7 +307,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun queueDirect(link: String) {
-        Engine.enqueue(listOf(link), mode)
+        Engine.enqueueAuto(listOf(link), this)
         afterQueueing()
     }
 
@@ -551,18 +528,25 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * One choice, both kinds: a song goes to Music and a video to Movies unless he
+     * wants everything in one folder. The row he picks on the sheet decides which of
+     * the two it is, so there is no per-mode setting left to get out of step.
+     */
     private fun chooseFolder() {
-        val options = if (mode == Engine.Mode.VIDEO) {
-            arrayOf("Movies/Yank", "Download/Yank")
-        } else {
-            arrayOf("Music/Yank", "Download/Yank")
-        }
-        val current = prefs.folderFor(mode)
+        val options = arrayOf("Music for songs, Movies for videos", "Everything in Download/Yank")
+        val together = prefs.audioFolder == "Download/Yank" && prefs.videoFolder == "Download/Yank"
         AlertDialog.Builder(this)
             .setTitle("Where should Yank save?")
-            .setSingleChoiceItems(options, options.indexOf(current).coerceAtLeast(0)) { dialog, which ->
-                if (mode == Engine.Mode.VIDEO) prefs.videoFolder = options[which] else prefs.audioFolder = options[which]
-                folderPath.text = options[which]
+            .setSingleChoiceItems(options, if (together) 1 else 0) { dialog, which ->
+                if (which == 0) {
+                    prefs.audioFolder = "Music/Yank"
+                    prefs.videoFolder = "Movies/Yank"
+                } else {
+                    prefs.audioFolder = "Download/Yank"
+                    prefs.videoFolder = "Download/Yank"
+                }
+                renderFolders()
                 dialog.dismiss()
             }
             .show()
@@ -598,7 +582,7 @@ class MainActivity : AppCompatActivity() {
         formatSpinner.setSelection(formats.indexOf(prefs.audioFormat).coerceAtLeast(0))
         qualitySpinner.setSelection(qualities.indexOf(prefs.audioQuality).coerceAtLeast(0))
         resolutionSpinner.setSelection(resolutions.indexOf(prefs.videoQuality).coerceAtLeast(0))
-        folderLabel.text = prefs.folderFor(mode)
+        folderLabel.text = prefs.audioFolder + " · " + prefs.videoFolder
 
         dialog.findViewById<View>(R.id.settings_folder_row).setOnClickListener {
             dialog.dismiss()
@@ -731,7 +715,7 @@ class MainActivity : AppCompatActivity() {
             prefs.audioQuality = qualities[qualitySpinner.selectedItemPosition]
             prefs.videoQuality = resolutions[resolutionSpinner.selectedItemPosition]
             dialog.dismiss()
-            renderMode()
+            renderFolders()
             refresh()
         }
         return dialog

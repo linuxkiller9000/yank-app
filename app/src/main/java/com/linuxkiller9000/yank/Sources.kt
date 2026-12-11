@@ -97,7 +97,14 @@ data class Option(
 )
 
 /** What a selector resolved to: one file, or a video plus the audio to join to it. */
-data class Plan(val video: MediaStream?, val audio: MediaStream?, val muxed: MediaStream?, val ext: String)
+data class Plan(
+    val video: MediaStream?,
+    val audio: MediaStream?,
+    val muxed: MediaStream?,
+    val ext: String,
+    /** True when the only file is a video and the sound has to be taken out of it. */
+    val demux: Boolean = false
+)
 
 class NotAvailable(message: String) : Exception(message)
 
@@ -472,9 +479,31 @@ object Sources {
             )
         }
 
+        if (audio == null && audioOnly) {
+            // One file with the picture and the sound in it is still a way to get the
+            // sound: download it and take the audio track out. That is a demux, not a
+            // re-encode, so it works with what Android already ships.
+            val single = info.muxed().maxByOrNull { it.height } ?: info.muxed().firstOrNull()
+            if (single != null) {
+                out.add(
+                    Option(
+                        label = "Audio",
+                        detail = buildString {
+                            append("the sound from the video")
+                            single.sizeBytes?.let { append(" · about ").append(Media.humanSize(it)) }
+                                ?: append(" · size unknown")
+                        },
+                        selector = "a:muxed",
+                        video = false,
+                        sizeBytes = single.sizeBytes
+                    )
+                )
+            }
+        }
+
         if (out.isEmpty()) {
             throw NotAvailable(
-                if (audioOnly) "This link has no separate audio. Pick a video format instead."
+                if (audioOnly) "This link has no sound Yank can get: no audio track and no video to take it from."
                 else "This link has nothing Yank can fetch."
             )
         }
@@ -497,6 +526,11 @@ object Sources {
     fun pick(info: MediaInfo, selector: String?, wantVideo: Boolean, capHeight: Int): Plan {
         val wanted = selector?.trim().orEmpty()
         if (!wantVideo) {
+            if (wanted == "a:muxed") {
+                val single = info.muxed().maxByOrNull { it.height }
+                    ?: throw NotAvailable("This link has no video to take the sound from.")
+                return Plan(video = null, audio = null, muxed = single, ext = "m4a", demux = true)
+            }
             val chosen = when {
                 wanted.startsWith("a:") -> {
                     val ext = wanted.removePrefix("a:")
@@ -504,7 +538,12 @@ object Sources {
                         ?: bestAudioFor(info)
                 }
                 else -> bestAudioFor(info)
-            } ?: throw NotAvailable("This link has no audio stream.")
+            } ?: run {
+                // No separate audio: the video is the only place the sound exists.
+                val single = info.muxed().maxByOrNull { it.height }
+                    ?: throw NotAvailable("This link has no audio stream.")
+                return Plan(video = null, audio = null, muxed = single, ext = "m4a", demux = true)
+            }
             if (chosen.kind == MediaStream.Kind.MUXED) {
                 return Plan(video = null, audio = null, muxed = chosen, ext = chosen.ext)
             }

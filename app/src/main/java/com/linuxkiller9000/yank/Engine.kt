@@ -203,6 +203,25 @@ object Engine {
         return added
     }
 
+    /**
+     * Queue links when nobody picked a format: each link's own suggested row decides
+     * what it becomes, and the destination follows that row. A link whose formats we
+     * cannot read yet still goes in, and the run says why on the row.
+     */
+    fun enqueueAuto(urls: List<String>, context: Context? = null): Int {
+        var added = 0
+        urls.forEach { url ->
+            val choices = runCatching { probe(url, context) }.getOrDefault(emptyList())
+            val pick = choices.firstOrNull { it.suggested } ?: choices.firstOrNull()
+            added += if (pick != null) {
+                enqueueChoice(url, pick.mode, pick.formatSelector)
+            } else {
+                enqueueChoice(url, if (SiteProfiles.isAudioOnly(url)) Mode.AUDIO else Mode.VIDEO, null)
+            }
+        }
+        return added
+    }
+
     fun enqueueChoice(url: String, mode: Mode, formatSelector: String?, subtitles: String? = null): Int {
         synchronized(lock) {
             val existing = items.firstOrNull { it.url == url }
@@ -370,11 +389,18 @@ object Engine {
             return
         } catch (t: NotAvailable) {
             val raw = t.message ?: "This link could not be read"
+            val route = Native.lastRoute
             update(item) {
                 it.status = Status.FAILED
                 it.detail = raw.take(140)
                 it.fix = Sites.fixFor(raw)
-                it.log = raw
+                // The mode is part of the evidence: the same link fails differently in
+                // audio and in video, and a log without it has misled us once already.
+                it.log = buildString {
+                    append(raw)
+                    append("\n(mode: ").append(if (item.mode == Mode.VIDEO) "video" else "audio").append(")")
+                    if (route.isNotBlank()) append("\n(route: ").append(route).append(")")
+                }
             }
             return
         } catch (t: Throwable) {
@@ -388,6 +414,7 @@ object Engine {
                 it.fix = Sites.fixFor(raw)
                 it.log = buildString {
                     append(raw)
+                    append("\n(mode: ").append(if (item.mode == Mode.VIDEO) "video" else "audio").append(")")
                     if (route.isNotBlank()) append("\n(route: ").append(route).append(")")
                     if (path.isNotBlank()) append("\n(transfer: ").append(path).append(")")
                 }

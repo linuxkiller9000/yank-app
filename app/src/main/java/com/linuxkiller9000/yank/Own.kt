@@ -69,8 +69,9 @@ object Own {
 
     private fun tiktok(url: String): MediaInfo {
         val reply = Net.get(url, headers(url), 25000)
+        val sent = if (cookies(url) != null) "with cookies" else "no cookies"
         if (reply.code !in 200..299) {
-            throw NotAvailable("TikTok answered HTTP ${reply.code}. Try again in a moment.")
+            throw NotAvailable("TikTok answered HTTP ${reply.code} $sent: ${describePage(reply.body)}")
         }
         val html = reply.body
         PageCookies.remember("tiktok", reply)
@@ -84,7 +85,7 @@ object Own {
         val item = detail?.optJSONObject("itemInfo")?.optJSONObject("itemStruct")
         if (detail != null && detail.has("statusCode") && item == null) {
             val message = detail.optString("statusMsg").ifBlank { "TikTok would not serve this post" }
-            throw NotAvailable(message)
+            throw NotAvailable("$message ($sent, page was ${describePage(html)})")
         }
 
         val video = item?.optJSONObject("video")
@@ -124,7 +125,7 @@ object Own {
             }
         }
         if (candidates.isEmpty()) {
-            throw NotAvailable("TikTok did not put a video file in this page. It may need a fresh link.")
+            throw NotAvailable("TikTok did not put a video file in this page ($sent, page was ${describePage(html)}). It may need a fresh link.")
         }
 
         val usable = candidates.filter { it.url.isNotBlank() }
@@ -305,10 +306,13 @@ object Own {
         }
 
         if (streams.isEmpty()) {
+            val state = "embed: " + describePage(embed) +
+                "; page: " + (if (page == null) "no answer" else "HTTP ${page.code}, ${describePage(html)}") +
+                "; " + (if (cookie == null) "no cookies were sent" else "cookies were sent")
             if (cookie == null) {
-                throw NotAvailable("Instagram wants you signed in for this post. Add Instagram under Preferences, then retry.")
+                throw NotAvailable("Instagram wants you signed in for this post. $state")
             }
-            throw NotAvailable("Instagram did not hand over a video for this post. It may be a photo post, or private.")
+            throw NotAvailable("Instagram did not hand over a video for this post. $state")
         }
 
         // The same post is usually served under several CDN URLs across the embed, the
@@ -358,8 +362,15 @@ object Own {
         ).distinct()
 
         var html = ""
+        val trace = mutableListOf<String>()
         for (attempt in attempts) {
-            val reply = runCatching { Net.get(attempt, headers(url, Net.DESKTOP_UA), 25000) }.getOrNull() ?: continue
+            val sent = if (cookies(url) != null) "with cookies" else "no cookies"
+            val reply = runCatching { Net.get(attempt, headers(url, Net.DESKTOP_UA), 25000) }.getOrNull()
+            if (reply == null) {
+                trace.add("${Links.host(attempt)}: no answer")
+                continue
+            }
+            trace.add("${Links.host(attempt)}: HTTP ${reply.code} $sent, ${describePage(reply.body)}")
             if (reply.code !in 200..299) continue
             html = reply.body
             PageCookies.remember("facebook", reply)
@@ -383,7 +394,8 @@ object Own {
 
         if (streams.isEmpty()) {
             throw NotAvailable(
-                "Facebook did not put a video file in this page. A private or friends-only post needs you signed in under Preferences."
+                "Facebook did not put a video file in this page. Tried: " + trace.joinToString("; ") +
+                    ". A private or friends-only post needs a sign-in under Preferences."
             )
         }
         return MediaInfo(
@@ -433,6 +445,25 @@ object Own {
 
     private fun regexFirst(html: String, pattern: String): String? =
         runCatching { Regex(pattern).find(html)?.groupValues?.get(1) }.getOrNull()
+
+    /**
+     * What a page we just fetched actually is, in a few words, for a failure row. A
+     * login wall and a JavaScript shell fail the same way but need different fixes, and
+     * the difference is invisible from the outside.
+     */
+    private fun describePage(body: String): String {
+        val lower = body.lowercase()
+        return when {
+            body.isEmpty() -> "an empty page"
+            lower.contains("playable_url") || lower.contains("hd_src") -> "the video data is there"
+            lower.contains("checkpoint") || lower.contains("you must log in") ||
+                lower.contains("log in to continue") || lower.contains("loginform") -> "a login wall"
+            body.length < 4000 && (lower.contains("<script") || lower.contains("javascript")) ->
+                "a script shell, ${body.length} bytes"
+            lower.contains("cookies") && lower.contains("consent") -> "a consent page"
+            else -> "${body.length} bytes, no video data in it"
+        }
+    }
 
     /**
      * A media URL out of a page is written for JSON or for HTML, not for a request.
