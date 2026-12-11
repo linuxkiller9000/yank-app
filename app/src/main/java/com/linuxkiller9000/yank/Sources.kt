@@ -138,7 +138,7 @@ object Sources {
                     height = height,
                     codec = (stream.codec ?: "").lowercase().ifBlank { codecFromFormat(format) },
                     ext = suffixOf(format, "mp4"),
-                    bitrateKbps = normaliseBitrate(stream.bitrate),
+                    bitrateKbps = kbpsFromBps(stream.bitrate),
                     sizeBytes = null,
                     hls = !progressive
                 )
@@ -150,9 +150,8 @@ object Sources {
             if (!progressive && stream.deliveryMethod != DeliveryMethod.HLS) return@forEach
             if (!stream.isUrl) return@forEach
             val format = stream.format
-            val kbps = normaliseBitrate(
-                if (stream.averageBitrate > 0) stream.averageBitrate else stream.bitrate
-            )
+            // averageBitrate is already kbps; bitrate is bits per second.
+            val kbps = if (stream.averageBitrate > 0) stream.averageBitrate else kbpsFromBps(stream.bitrate)
             streams.add(
                 MediaStream(
                     url = stream.url ?: return@forEach,
@@ -179,7 +178,7 @@ object Sources {
                     height = height,
                     codec = (stream.codec ?: "").lowercase().ifBlank { codecFromFormat(format) },
                     ext = suffixOf(format, "mp4"),
-                    bitrateKbps = normaliseBitrate(stream.bitrate),
+                    bitrateKbps = kbpsFromBps(stream.bitrate),
                     sizeBytes = null
                 )
             )
@@ -222,15 +221,16 @@ object Sources {
      * size makes the whole list look broken.
      */
     internal fun bitrateBand(height: Int): IntRange = when {
-        height <= 0 -> 24..512          // audio only
-        height <= 144 -> 30..600
-        height <= 240 -> 60..900
-        height <= 360 -> 100..1500
-        height <= 480 -> 200..2500
-        height <= 720 -> 400..5000
-        height <= 1080 -> 700..10000
-        height <= 1440 -> 1500..25000
-        else -> 2000..60000
+        // Rails against nonsense, not a guess at the right bitrate: every band is
+        // wide enough for real low-bitrate and high-bitrate encodes alike.
+        height <= 0 -> 8..1024          // audio only
+        height <= 240 -> 20..1500
+        height <= 360 -> 40..2500
+        height <= 480 -> 80..4000
+        height <= 720 -> 150..8000
+        height <= 1080 -> 300..20000
+        height <= 1440 -> 500..40000
+        else -> 800..120000
     }
 
     /** Sizes the extractor did not give: bitrate times length, when both look sane. */
@@ -242,7 +242,9 @@ object Sources {
             val bytes = stream.bitrateKbps * 1000L / 8L * durationSec
             // A guard against an extractor reporting bits-per-second where kbps was
             // expected: an hour of video that claims to be 3 GB is not plausible.
-            if (bytes in 10_000L..(8L * 1024 * 1024 * 1024)) {
+            // 60 Mbit/s is above any real stream, so this only catches a misread
+            // number, and it scales with the file's own length.
+            if (bytes in 1_000L..(durationSec * 7_500_000L)) {
                 stream.copy(sizeBytes = bytes)
             } else {
                 stream
@@ -272,10 +274,16 @@ object Sources {
         return streams.map { if (it.url in rejected) it.copy(sizeBytes = null) else it }
     }
 
-    private fun normaliseBitrate(raw: Int): Int = when {
+    /**
+     * Bits per second to kilobits per second. The extractor's `bitrate` is in bits
+     * per second for both video and audio, which is where the 1000x error came from:
+     * a 77,600 bps 240p stream was read as 77,600 kbps and printed as 2.3 GB. Real
+     * media never reports under 1000 bps, and real kbps figures never reach 1000, so
+     * the two can be told apart without guessing at a magnitude.
+     */
+    internal fun kbpsFromBps(raw: Int): Int = when {
         raw <= 0 -> 0
-        // YouTube's itag bitrates are kbps; SoundCloud reports bps.
-        raw > 100_000 -> raw / 1000
+        raw >= 1000 -> raw / 1000
         else -> raw
     }
 
@@ -559,7 +567,15 @@ object Sources {
      * YouTube, then YouTube Music. Each source's candidates are scored the same
      * way, and a source is only skipped once nothing in it clears the threshold.
      */
-    fun findTrack(artist: String, title: String): TrackMatch? {
+    /** A track lookup: the match found, and what each source returned either way. */
+    data class TrackLookup(val match: TrackMatch?, val trace: String)
+
+    /**
+     * Every source is asked, every time, and the best candidate across all of them
+     * wins. A source that merely clears the bar does not end the search: a cover can
+     * clear it while the artist's own upload sits one source later.
+     */
+    fun findTrack(artist: String, title: String): TrackLookup {
         val query = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
         var best: TrackMatch? = null
         val trace = StringBuilder()
@@ -567,71 +583,69 @@ object Sources {
             val results = try {
                 searchSource(source, query)
             } catch (t: Throwable) {
-                // A search that fails is not the same as a search that found nothing,
-                // and the row has to say which one happened.
-                trace.append(source).append(": ").append(t.message?.take(50) ?: "search failed").append("; ")
+                trace.append(shortName(source)).append(" ").append(t.message?.take(18) ?: "failed").append(", ")
                 continue
             }
             val scored = results.map { (url, name, uploader) ->
-                TrackMatch(url, name, source, trackScore(artist, title, "$name $uploader"))
+                TrackMatch(url, name, source, trackScore(artist, title, name, uploader))
             }
             val top = scored.maxByOrNull { it.score }
-            trace.append(source).append(": ").append(results.size).append(" found")
-            if (top != null) {
-                trace.append(", best ").append("%.2f".format(top.score))
-                trace.append(" '").append(top.title.take(34)).append("'")
-            }
-            trace.append("; ")
-            if (top != null) {
-                if (best == null || top.score > best.score) best = top
-                if (top.score >= thresholdFor(source)) {
-                    lastTrackTrace = trace.toString().trimEnd(';', ' ')
-                    return top
-                }
-            }
+            // Kept short on purpose: the whole line has to survive on the row.
+            trace.append(shortName(source)).append(' ').append(results.size)
+                .append('/').append("%.2f".format(top?.score ?: 0.0)).append(", ")
+            if (top != null && (best == null || top.score > best.score)) best = top
         }
-        lastTrackTrace = trace.toString().trimEnd(';', ' ')
-        // A weaker hit still beats nothing, as long as it names the artist.
-        return best?.takeIf { it.score >= 0.4 }
+        return TrackLookup(best?.takeIf { it.score >= 0.4 }, trace.toString().trimEnd(',', ' '))
     }
 
-    /** What each source returned on the last lookup, for the row and the log. */
-    @Volatile
-    var lastTrackTrace: String = ""
-
-    private fun thresholdFor(source: String): Double = when (source) {
-        "SoundCloud" -> 0.55
-        "YouTube Music" -> 0.5
-        else -> 0.5
+    private fun shortName(source: String): String = when (source) {
+        "SoundCloud" -> "SC"
+        "YouTube Music" -> "YTM"
+        "YouTube" -> "YT"
+        else -> source.take(3).uppercase()
     }
 
-    internal fun trackScore(artist: String, title: String, candidate: String): Double {
-        val text = candidate.lowercase()
+    /**
+     * How much a candidate looks like the track asked for. The artist's own channel
+     * is rewarded, and an artist's name in someone else's title is treated as the
+     * cover signature rather than a bonus, which is what used to hand him piano
+     * covers and fan reworks.
+     */
+    internal fun trackScore(
+        artist: String,
+        title: String,
+        candidateTitle: String,
+        uploader: String = ""
+    ): Double {
+        val titleText = candidateTitle.lowercase()
+        val uploaderText = uploader.lowercase()
+        val whole = "$titleText $uploaderText"
         val titleWords = words(title)
         val artistWords = words(artist)
         if (titleWords.isEmpty()) return 0.0
-        var score = titleWords.count { it in text }.toDouble() / titleWords.size
+        var score = titleWords.count { it in titleText }.toDouble() / titleWords.size
+        val byArtist = artistWords.isNotEmpty() && artistWords.all { it in uploaderText }
         if (artistWords.isNotEmpty()) {
-            val artistHits = artistWords.count { it in text }.toDouble() / artistWords.size
+            val artistHits = artistWords.count { it in whole }.toDouble() / artistWords.size
             score += artistHits * 0.4
         }
-        if (text.contains("topic") || text.contains("vevo") || text.contains("official")) score += 0.15
-        if (artist.isNotBlank() && text.contains(artist.lowercase())) score += 0.1
-        // The track asked for, by that artist, is a match. It must never be thrown
-        // away because a cover happened to score a little higher on word overlap.
-        if (artistWords.isNotEmpty() &&
-            titleWords.all { it in text } &&
-            artistWords.all { it in text } &&
-            badVersionPenalty(title, candidate) == 0.0
-        ) {
-            score = maxOf(score, 0.7)
+        if (byArtist) score += 0.2
+        if (titleText.contains("topic") || whole.contains("vevo") || whole.contains("official")) score += 0.1
+        if (!byArtist && artistWords.isNotEmpty() && artistWords.all { it in titleText }) score -= 0.35
+        val penalty = badVersionPenalty(title, whole)
+        score -= penalty
+        // The artist's own upload of the track asked for is as good as it gets.
+        if (byArtist && titleWords.all { it in titleText } && penalty == 0.0) {
+            score = maxOf(score, 0.9)
         }
-        score -= badVersionPenalty(title, candidate)
         return score.coerceIn(0.0, 1.5)
     }
 
     private fun badVersionPenalty(title: String, candidate: String): Double {
-        val bad = listOf("cover", "remix", "slowed", "reverb", "8d", "sped up", "nightcore", "instrumental", "karaoke", "live")
+        val bad = listOf(
+            "cover", "remix", "rework", "piano", "tribute", "acoustic", "instrumental",
+            "karaoke", "slowed", "reverb", "8d", "sped up", "nightcore", "live"
+        )
         val asked = bad.filter { title.contains(it, ignoreCase = true) }
         return bad.count { candidate.contains(it, ignoreCase = true) && it !in asked } * 0.25
     }
@@ -651,11 +665,20 @@ object Sources {
         return best?.takeIf { bestScore > 0.2 }
     }
 
-    private fun words(text: String): Set<String> = text.lowercase()
-        .replace(Regex("[^a-z0-9 ]"), " ")
-        .split(" ")
-        .filter { it.length > 2 && it !in stopWords }
-        .toSet()
+    /**
+     * The words of a title or artist. Letters in any script count, because a
+     * Cyrillic or Arabic title used to reduce to nothing and score zero everywhere.
+     * Short words are dropped unless dropping them would leave nothing: "Go" and
+     * "Up" are titles, not noise.
+     */
+    internal fun words(text: String): Set<String> {
+        val all = text.lowercase()
+            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+            .split(" ")
+            .filter { it.isNotBlank() && it !in stopWords }
+        val long = all.filter { it.length > 2 }
+        return (if (long.isEmpty()) all else long).toSet()
+    }
 
     private val stopWords =
         setOf("the", "and", "official", "video", "audio", "lyrics", "lyric", "hd", "hq")

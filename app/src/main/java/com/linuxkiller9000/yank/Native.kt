@@ -49,8 +49,9 @@ object Native {
         if (!Links.isSpotify(url)) return Target(url, null)
         val (artist, title) = Links.spotifyTrack(url)
             ?: throw NotAvailable("Spotify did not say what that track is. Try the link again.")
-        val match = Sources.findTrack(artist, title)
-            ?: throw NotAvailable("No good match for $artist - $title. ${Sources.lastTrackTrace}")
+        val lookup = Sources.findTrack(artist, title)
+        val match = lookup.match
+            ?: throw NotAvailable("No good match for $artist - $title. ${lookup.trace}")
         return Target(match.url, match, "$artist - $title")
     }
 

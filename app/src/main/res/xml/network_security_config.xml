@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  aria2 speaks JSON-RPC to 127.0.0.1. With targetSdk 34 the platform denies
+  cleartext everywhere, including loopback (the localhost exemption only starts
+  at API 37), so the RPC client was throwing before aria2 ever got a job. This
+  permits cleartext for loopback only and changes nothing for the open internet.
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

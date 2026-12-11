@@ -56,10 +56,12 @@ class SpotifyTest {
     fun aRealTrackFindsADownloadableMatch() {
         assumeTrue("no network here", online())
         val (artist, title) = Links.spotifyTrack("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")!!
-        val match = Sources.findTrack(artist, title)
+        val lookup = Sources.findTrack(artist, title)
+        val match = lookup.match
         println("SPOTIFY services=" + Sources.serviceNames())
         println("SPOTIFY artist=$artist title=$title match=${match?.site} '${match?.title}' score=${match?.score}")
         println("SPOTIFY url=${match?.url}")
+        println("SPOTIFY trace=" + lookup.trace)
         assertTrue("no match found for $artist - $title", match != null)
         assertTrue("match scored too low: ${match?.score}", (match?.score ?: 0.0) >= 0.4)
     }

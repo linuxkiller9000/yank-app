@@ -11,8 +11,8 @@ android {
         applicationId = "com.linuxkiller9000.yank"
         minSdk = 29
         targetSdk = 34
-        versionCode = 29
-        versionName = "0.5.7"
+        versionCode = 30
+        versionName = "0.5.8"
     }
 
     splits {
@@ -71,6 +71,9 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // The python and quickjs payloads are zip archives named .so. Stripping
+            // them again misaligns the segments and the process segfaults on load.
+            keepDebugSymbols += listOf("**/*.so")
         }
         resources { excludes += setOf("META-INF/*.kotlin_module") }
     }
@@ -86,6 +89,9 @@ dependencies {
     // NewPipe Extractor (GPL-3.0, credited in the README): pure Java extraction for
     // YouTube and SoundCloud. No CPython, no ffmpeg, no unpacked engine.
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+    // yt-dlp as a library: it owns the Python bootstrap, we never hand-roll it.
+    // No ffmpeg: yt-dlp hands back separate video and audio and MediaMuxer joins them.
+    // NEXT BUILD: implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.12.2")

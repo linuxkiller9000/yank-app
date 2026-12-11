@@ -403,7 +403,9 @@ object Engine {
         update(item) {
             it.status = Status.SAVED
             it.progress = 100
-            it.detail = "Your file is saved."
+            // The engine stays on the row: which transfer ran is not a detail to drop.
+            val engine = Native.lastPath
+            it.detail = if (engine.isNotBlank()) "Saved · $engine" else "Your file is saved."
         }
     }
 

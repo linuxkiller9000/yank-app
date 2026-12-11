@@ -74,4 +74,19 @@ class SizesTest {
         println("SCORE cover=$cover")
         assertTrue("a cover outscored the real track", cover < second)
     }
+
+    // The unit fix: bits per second in, kilobits out, without a magnitude guess.
+    @Test
+    fun bitsPerSecondBecomeKilobits() {
+        assertEquals(854, Sources.kbpsFromBps(854_000))
+        assertEquals(44, Sources.kbpsFromBps(44_000))
+        assertEquals(128, Sources.kbpsFromBps(128_000))
+        assertEquals(128, Sources.kbpsFromBps(128))
+        assertEquals(0, Sources.kbpsFromBps(0))
+        // His 240p row: 77,600 bps is 77 kbps, which is 2.3 MB, not 2.3 GB.
+        val four = Sources.withSizes(listOf(video(240, Sources.kbpsFromBps(77_600)), audio(48)), duration)
+        val size = four.first { it.height == 240 }.sizeBytes
+        println("SIZES 240p from bps = $size")
+        assertTrue("240p should be about 2.3 MB, was $size", size != null && size in 2_000_000L..2_600_000L)
+    }
 }
