@@ -90,7 +90,7 @@ object Native {
             val out = File(tmp, "$name.${plan.muxed.ext}")
             transfer(
                 plan.muxed,
-                headers,
+                withStreamHeaders(headers, plan.muxed),
                 out,
                 listener,
                 if (wantVideo) "Downloading video" else "Downloading",
@@ -103,7 +103,7 @@ object Native {
         if (!wantVideo) {
             val audio = plan.audio ?: throw NotAvailable("This link has no audio stream Yank can fetch.")
             val out = File(tmp, "$name.${audio.ext}")
-            transfer(audio, headers, out, listener, "Downloading", from = 0, to = 99)
+            transfer(audio, withStreamHeaders(headers, audio), out, listener, "Downloading", from = 0, to = 99)
             return Result(out, false)
         }
 
@@ -113,8 +113,8 @@ object Native {
         val videoFile = File(tmp, "$name.video.${video.ext}")
         val audioFile = File(tmp, "$name.audio.${audio.ext}")
 
-        transfer(video, headers, videoFile, listener, "Downloading video", from = 0, to = 72)
-        transfer(audio, headers, audioFile, listener, "Downloading audio", from = 72, to = 94)
+        transfer(video, withStreamHeaders(headers, video), videoFile, listener, "Downloading video", from = 0, to = 72)
+        transfer(audio, withStreamHeaders(headers, audio), audioFile, listener, "Downloading audio", from = 72, to = 94)
 
         listener.onDetail("Merging video and audio…")
         listener.onProgress(96)
@@ -133,6 +133,14 @@ object Native {
         listener.onProgress(99)
         return Result(out, true, sidecars)
     }
+
+    /**
+     * The page's headers, with the ones the extractor said this file needs on top.
+     * A stream read by yt-dlp carries its own; the native readers carry none and use
+     * the page's.
+     */
+    internal fun withStreamHeaders(page: Map<String, String>, stream: MediaStream): Map<String, String> =
+        if (stream.headers.isEmpty()) page else page + stream.headers
 
     /** The stream's own URL first, then every alternate it brought, no duplicates. */
     internal fun fileUrls(stream: MediaStream): List<String> =

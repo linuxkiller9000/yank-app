@@ -609,16 +609,17 @@ class MainActivity : AppCompatActivity() {
             val state = EngineUpdater.state
             val current = state.to.ifBlank { EngineUpdater.version(this) }
             engineStatus.text = when {
-                state.phase == EngineUpdater.Phase.CHECKING -> "Checking the engine…"
+                state.phase == EngineUpdater.Phase.CHECKING -> "Starting the engine…"
+                state.phase == EngineUpdater.Phase.UPDATING -> "Updating yt-dlp…"
                 state.text.isNotBlank() && state.phase != EngineUpdater.Phase.IDLE -> state.text
-                current.isNotBlank() -> "Built-in extractor $current. It updates with the app."
-                else -> "The extractor is built in. Its version is not readable."
+                // Nothing has asked the engine yet: say what it is, not a guess.
+                else -> YtDlp.describe() + ". Tap to update yt-dlp."
             }
         }
         renderEngineStatus()
         dialog.findViewById<View>(R.id.update_engine_row).setOnClickListener {
-            engineStatus.text = "Checking the engine…"
-            EngineUpdater.run(this, prefs)
+            engineStatus.text = "Updating yt-dlp…"
+            EngineUpdater.update(this, prefs)
             EngineUpdater.listeners.add(object : () -> Unit {
                 override fun invoke() {
                     runOnUiThread { if (!isFinishing) renderEngineStatus() }
@@ -809,6 +810,7 @@ class MainActivity : AppCompatActivity() {
                         append(" · ")
                     }
                     append("You are on ${UpdateChecker.currentVersion(this@MainActivity)}")
+                    append("\nEngine: ${YtDlp.describe()}")
                 }
                 bar.visibility = View.GONE
                 install.visibility = View.VISIBLE

@@ -24,7 +24,12 @@ data class MediaStream(
      * CDN hosts, and one host refusing the request is not the link being dead, so the
      * transfer tries these in order before it reports a failure.
      */
-    val alternates: List<String> = emptyList()
+    val alternates: List<String> = emptyList(),
+    /**
+     * Headers the extractor said this file needs, for the sites that check more than
+     * the URL. Empty for the streams our own readers produce, which use the page's.
+     */
+    val headers: Map<String, String> = emptyMap()
 ) {
     enum class Kind { MUXED, VIDEO, AUDIO }
 
@@ -137,8 +142,16 @@ object Sources {
     }.getOrNull()
 
     fun info(url: String): MediaInfo {
-        if (Own.handles(url)) return Own.info(url)
-        return newPipeInfo(url)
+        val native = runCatching { if (Own.handles(url)) Own.info(url) else newPipeInfo(url) }
+        native.getOrNull()?.let { return it }
+        val why = native.exceptionOrNull()
+        // A site no native reader covers, or a page one of them could not parse, goes
+        // to the engine that knows far more sites. Its own failure is the useful one
+        // when it has one, because it is the last thing that tried.
+        if (YtDlp.isAvailable()) {
+            runCatching { YtDlp.info(url) }.getOrNull()?.let { return it }
+        }
+        throw (why as? NotAvailable ?: NotAvailable(why?.message ?: "This link could not be read."))
     }
 
     private fun newPipeInfo(url: String): MediaInfo {
@@ -413,16 +426,27 @@ object Sources {
                 )
             }
             if (out.isEmpty()) {
-                val single = info.muxed().maxByOrNull { it.height } ?: info.muxed().firstOrNull()
-                if (single != null) {
+                // Single-file video: one row per resolution it actually offers, so a
+                // site read by yt-dlp is not reduced to one anonymous "Video" row.
+                val byHeight = info.muxed().groupBy { it.height }
+                    .map { (_, same) -> same.maxByOrNull { it.bitrateKbps } ?: same.first() }
+                    .sortedByDescending { it.height }
+                val singles = byHeight.ifEmpty { listOfNotNull(info.muxed().maxByOrNull { it.bitrateKbps }) }
+                singles.forEach { single ->
                     out.add(
                         Option(
                             label = if (single.height > 0) "${single.height}p" else "Video",
                             detail = buildString {
-                                append("mp4 · video and audio in one file")
-                                single.sizeBytes?.let { append(" · about ").append(Media.humanSize(it)) }
+                                append(if (single.height > 0) single.ext else "video and audio in one file")
+                                if (single.height > 0) append(" · video and audio in one file")
+                                if (single.bitrateKbps > 0) append(" · ${single.bitrateKbps} kbps")
+                                if (single.sizeBytes != null) {
+                                    append(" · about ").append(Media.humanSize(single.sizeBytes))
+                                } else {
+                                    append(" · size unknown")
+                                }
                             },
-                            selector = "x",
+                            selector = if (single.height > 0) "x:${single.height}" else "x",
                             video = true,
                             sizeBytes = single.sizeBytes
                         )
@@ -492,8 +516,10 @@ object Sources {
             return Plan(video = null, audio = chosen, muxed = null, ext = chosen.ext)
         }
 
-        if (wanted == "x") {
-            val single = info.muxed().maxByOrNull { it.height }
+        if (wanted.startsWith("x")) {
+            val at = wanted.removePrefix("x:").toIntOrNull()
+            val single = (if (at != null) info.muxed().filter { it.height == at }.maxByOrNull { it.bitrateKbps } else null)
+                ?: info.muxed().maxByOrNull { it.height }
                 ?: throw NotAvailable("This link has no single-file video.")
             return Plan(video = null, audio = null, muxed = single, ext = single.ext)
         }

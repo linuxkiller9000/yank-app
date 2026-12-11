@@ -59,12 +59,24 @@ class RouterTest {
     }
 
     @Test
-    fun anUnsupportedSiteSaysSoPlainly() {
+    fun aSiteNoNativeReaderKnowsGoesToTheEngine() {
+        YtDlp.setStateForTest(YtDlp.State.Ready("2025.11.12"))
+        val r = route("https://example.com/some/video")
+        assertEquals(Router.Path.YTDLP, r.path)
+        assertTrue("reason should name the host: ${r.reason}", r.reason.contains("example.com"))
+        assertTrue("reason should say who reads it: ${r.reason}", r.reason.contains("yt-dlp"))
+        assertEquals("aria2", r.transfer)
+    }
+
+    @Test
+    fun withTheEngineBrokenAnUnreadableSiteSaysWhy() {
+        YtDlp.setStateForTest(YtDlp.State.Broken("python would not start"))
         val r = route("https://example.com/some/video")
         assertEquals(Router.Path.UNSUPPORTED, r.path)
         assertTrue("reason should name the host: ${r.reason}", r.reason.contains("example.com"))
-        assertTrue("reason should say what is supported: ${r.reason}", r.reason.contains("TikTok"))
+        assertTrue("reason should carry the engine failure: ${r.reason}", r.reason.contains("python would not start"))
         assertEquals("none", r.transfer)
+        YtDlp.setStateForTest(YtDlp.State.NotReady)
     }
 
     @Test

@@ -42,8 +42,8 @@
     <string name="open">Open</string>
     <string name="retry">Retry</string>
     <string name="remove">Remove</string>
-    <string name="update_engine">Download engine</string>
-    <string name="update_engine_sub">The extractor is built into the app, so it moves forward whenever the app updates.</string>
+    <string name="update_engine">yt-dlp engine</string>
+    <string name="update_engine_sub">Ships in the app and reads the sites the built-in readers do not. Tap to update it.</string>
     <string name="cancel_download">Cancel</string>
     <string name="channel_name">Downloads</string>
     <string name="reading_link">Reading the link…</string>

@@ -3,6 +3,8 @@ package com.linuxkiller9000.yank
 import android.content.Context
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -34,6 +36,96 @@ object YtDlp {
         is State.Ready -> "yt-dlp ${s.version}"
         is State.Broken -> "yt-dlp broken: ${s.detail}"
         State.NotReady -> "yt-dlp starting"
+    }
+
+    /** Kept so callers with no context (the extractor layer) can still ask the engine. */
+    @Volatile
+    private var appContext: Context? = null
+
+    fun attach(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    /** Test seam: the engine cannot be started in a JVM unit test. */
+    internal fun setStateForTest(next: State) {
+        state = next
+    }
+
+    /** False only once a real probe has failed; not-yet-started is not a failure. */
+    fun isAvailable(): Boolean = state !is State.Broken
+
+    /**
+     * One link, read by yt-dlp, as the same MediaInfo every other reader produces.
+     *
+     * Only single-file formats are kept. There is no ffmpeg in this app, so a format
+     * whose video and audio arrive separately could never be joined, and offering it
+     * would be offering a download that cannot finish.
+     */
+    fun info(url: String): MediaInfo {
+        val context = appContext ?: throw NotAvailable("The engine is not attached yet.")
+        val json = runCatching { JSONObject(extract(context, url)) }.getOrElse { t ->
+            throw NotAvailable((t.message ?: "yt-dlp could not read that link").take(200))
+        }
+        val formats = json.optJSONArray("formats") ?: JSONArray()
+        val muxed = mutableListOf<MediaStream>()
+        val audioOnly = mutableListOf<MediaStream>()
+        for (i in 0 until formats.length()) {
+            val format = formats.optJSONObject(i) ?: continue
+            // Ranged HTTP only: an HLS or DASH manifest is not a file Yank can hand to
+            // the transfer, and both would need a join it cannot do.
+            val protocol = format.optString("protocol", "")
+            if (!protocol.startsWith("http")) continue
+            val link = format.optString("url", "")
+            if (!link.startsWith("http")) continue
+            val vcodec = format.optString("vcodec", "none")
+            val acodec = format.optString("acodec", "none")
+            val ext = format.optString("ext", "mp4")
+            val size = format.optLong("filesize", 0L).takeIf { it > 0L }
+                ?: format.optLong("filesize_approx", 0L).takeIf { it > 0L }
+            val headers = runCatching {
+                val raw = format.optJSONObject("http_headers") ?: JSONObject()
+                raw.keys().asSequence().associateWith { raw.optString(it) }
+            }.getOrDefault(emptyMap())
+            val height = format.optInt("height", 0)
+            val tbr = format.optDouble("tbr", 0.0).toInt()
+            val abr = format.optDouble("abr", 0.0).toInt()
+            when {
+                vcodec != "none" && acodec != "none" -> muxed.add(
+                    MediaStream(link, MediaStream.Kind.MUXED, height, codecOf(vcodec), ext, tbr, size, false, emptyList(), headers)
+                )
+                vcodec == "none" && acodec != "none" -> audioOnly.add(
+                    MediaStream(link, MediaStream.Kind.AUDIO, 0, codecOf(acodec), ext, if (abr > 0) abr else tbr, size, false, emptyList(), headers)
+                )
+            }
+        }
+        if (muxed.isEmpty() && audioOnly.isEmpty()) {
+            throw NotAvailable(
+                "yt-dlp found only formats that need a separate video and audio join, and Yank ships no encoder for that."
+            )
+        }
+        // One row per resolution: keep the best of each, biggest first.
+        val bestPerHeight = muxed.groupBy { it.height }
+            .map { (_, same) -> same.maxByOrNull { it.bitrateKbps } ?: same.first() }
+            .sortedByDescending { it.height }
+        val audio = audioOnly.groupBy { it.ext }.map { (_, same) -> same.maxByOrNull { it.bitrateKbps } ?: same.first() }
+        return MediaInfo(
+            title = json.optString("title").ifBlank { "Yank download" },
+            uploader = json.optString("uploader").ifBlank { json.optString("channel") },
+            durationSec = json.optLong("duration", 0L),
+            streams = bestPerHeight + audio,
+            subtitles = emptyList(),
+            site = "yt-dlp"
+        )
+    }
+
+    private fun codecOf(name: String): String = when {
+        name.startsWith("avc") || name.startsWith("h264") -> "avc"
+        name.startsWith("hev") || name.startsWith("hvc") || name.startsWith("h265") -> "hevc"
+        name.startsWith("vp09") || name.startsWith("vp9") -> "vp9"
+        name.startsWith("av01") || name.startsWith("av1") -> "av01"
+        name.startsWith("mp4a") || name.contains("aac") -> "aac"
+        name.startsWith("opus") -> "opus"
+        else -> name.take(8)
     }
 
     /**

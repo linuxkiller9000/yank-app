@@ -22,10 +22,15 @@ object Runner {
             Sources.init()
             started = true
             failure = null
+            YtDlp.attach(context.applicationContext)
             Thread {
                 val ok = Aria2.start(context.applicationContext)
                 if (!ok) failure = Aria2.lastError() ?: "aria2c would not start"
-            }.apply { name = "yank-aria2"; start() }
+                // The engine unpacks and proves itself off the main thread, so the first
+                // screen is never waiting on Python.
+                YtDlp.ensureReady(context.applicationContext)
+                YankApp.engineVersion = YtDlp.describe()
+            }.apply { name = "yank-engine"; start() }
         } catch (t: Throwable) {
             started = false
             failure = t.message ?: t.javaClass.simpleName
@@ -37,5 +42,5 @@ object Runner {
 
     fun lastError(): String? = failure
 
-    fun version(): String = "Kotlin extractor, built in"
+    fun version(): String = YtDlp.describe()
 }

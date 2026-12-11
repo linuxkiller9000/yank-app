@@ -26,6 +26,9 @@ object Router {
         /** Any other site the built-in extractor knows. */
         NEWPIPE,
 
+        /** A site no native reader covers, handled by the yt-dlp that ships in the app. */
+        YTDLP,
+
         /** Nothing here can read it, and the row says so instead of guessing. */
         UNSUPPORTED
     }
@@ -77,12 +80,21 @@ object Router {
                 "SoundCloud: streamed in pieces and joined into one file, because its stream has no byte ranges to share",
                 "built-in"
             )
-            null -> Route(
-                Path.UNSUPPORTED,
-                host,
-                "No reader for $host yet. Yank reads YouTube, SoundCloud, Spotify, TikTok, X, Instagram and Facebook.",
-                "none"
-            )
+            null -> if (YtDlp.isAvailable()) {
+                Route(
+                    Path.YTDLP,
+                    host,
+                    "$host: not a site Yank's own readers know, so yt-dlp reads it",
+                    "aria2"
+                )
+            } else {
+                Route(
+                    Path.UNSUPPORTED,
+                    host,
+                    "No reader for $host, and yt-dlp did not start. ${YtDlp.describe()}",
+                    "none"
+                )
+            }
             else -> Route(Path.NEWPIPE, service, "$service: read by the built-in extractor", "aria2")
         }
     }
