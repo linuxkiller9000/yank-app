@@ -78,6 +78,9 @@ object Native {
             listener.onDetail("Matched on ${target.match.site}: ${target.match.title} (found from the Spotify link)")
         }
         val info = Sources.info(target.url)
+        // Name the engine that produced the media, on the row and in the log.
+        val engine = Sources.lastEngine
+        if (engine.isNotBlank()) listener.onDetail("Read by $engine")
         if (target.match == null) listener.onTitle(info.title)
         listener.onDetail("Choosing the best file…")
 

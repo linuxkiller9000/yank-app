@@ -158,15 +158,36 @@ object Sources {
         NewPipe.getServiceByUrl(url).serviceInfo?.name
     }.getOrNull()
 
+    /** Which reader produced the last result, so a log can name it instead of guessing. */
+    @Volatile
+    var lastEngine: String = ""
+
     fun info(url: String): MediaInfo {
         val native = runCatching { if (Own.handles(url)) Own.info(url) else newPipeInfo(url) }
-        native.getOrNull()?.let { return it }
+        native.getOrNull()?.let {
+            lastEngine = "Yank's own reader"
+            return it
+        }
         val why = native.exceptionOrNull()
         // A site no native reader covers, or a page one of them could not parse, goes
         // to the engine that knows far more sites. Its own failure is the useful one
         // when it has one, because it is the last thing that tried.
         if (YtDlp.isAvailable()) {
-            runCatching { YtDlp.info(url) }.getOrNull()?.let { return it }
+            val fallback = runCatching { YtDlp.info(url) }
+            fallback.getOrNull()?.let {
+                lastEngine = YtDlp.describe()
+                return it
+            }
+            // Both reasons matter: the native one said what the site did, the engine one
+            // says why the engine could not step in.
+            val engineWhy = fallback.exceptionOrNull()?.message.orEmpty()
+            if (engineWhy.isNotBlank()) {
+                throw NotAvailable(
+                    (why?.message ?: "This link could not be read.") + " The engine could not step in: " + engineWhy,
+                    trail = (why as? NotAvailable)?.trail,
+                    routeRan = (why as? NotAvailable)?.routeRan ?: true
+                )
+            }
         }
         throw (why as? NotAvailable ?: NotAvailable(why?.message ?: "This link could not be read."))
     }

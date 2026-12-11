@@ -2,6 +2,7 @@ package com.linuxkiller9000.yank
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -94,5 +95,22 @@ class YtDlpParseTest {
         assertEquals(2, info.muxed().size)
         assertEquals(720, info.muxed().first().height)
         assertEquals("the higher bitrate wins at the same height", 1500, info.muxed().first().bitrateKbps)
+    }
+}
+
+/** Version comparison for the "this payload is too old to read the site" rule. */
+class YtDlpVersionTest {
+    @Test
+    fun anOlderPayloadIsOlder() {
+        assertTrue(YtDlp.isOlderThan("2025.11.12", "2026.10.21"))
+        assertTrue(YtDlp.isOlderThan("2026.10.20", "2026.10.21"))
+        assertTrue(YtDlp.isOlderThan("2026.9.30", "2026.10.21"))
+    }
+
+    @Test
+    fun aCurrentPayloadIsNotOlder() {
+        assertFalse(YtDlp.isOlderThan("2026.10.21", "2026.10.21"))
+        assertFalse(YtDlp.isOlderThan("2026.12.01", "2026.10.21"))
+        assertFalse(YtDlp.isOlderThan("2027.1.1", "2026.10.21"))
     }
 }

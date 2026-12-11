@@ -33,7 +33,11 @@ object YtDlp {
 
     /** What the engine is running, for the settings row: the version or the failure. */
     fun describe(): String = when (val s = state) {
-        is State.Ready -> "yt-dlp ${s.version}"
+        is State.Ready -> if (isOlderThan(s.version, MIN_USEFUL)) {
+            "yt-dlp ${s.version} (older than $MIN_USEFUL, which some sites now need)"
+        } else {
+            "yt-dlp ${s.version}"
+        }
         is State.Broken -> "yt-dlp broken: ${s.detail}"
         State.NotReady -> "yt-dlp starting"
     }
@@ -44,6 +48,38 @@ object YtDlp {
 
     fun attach(context: Context) {
         appContext = context.applicationContext
+    }
+
+    /**
+     * The oldest payload known to read the sites we rely on. A bundled yt-dlp ages: the
+     * one in this APK is 2025.11.12, and by December 2026 Instagram answers it with
+     * "login required" while a current build reads the same public reel fine. So an old
+     * payload updates itself once at start, in the background, and says so if it cannot.
+     */
+    private const val MIN_USEFUL = "2026.10.21"
+
+    @Volatile
+    private var updateTried = false
+
+    internal fun isOlderThan(version: String, floor: String): Boolean {
+        fun parts(v: String) = v.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+        val a = parts(version)
+        val b = parts(floor)
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val left = a.getOrElse(i) { 0 }
+            val right = b.getOrElse(i) { 0 }
+            if (left != right) return left < right
+        }
+        return false
+    }
+
+    /** Pulls a newer payload once per process when the bundled one is too old. */
+    private fun refreshIfStale(context: Context, version: String) {
+        if (updateTried || !isOlderThan(version, MIN_USEFUL)) return
+        updateTried = true
+        runCatching {
+            YoutubeDL.updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.STABLE)
+        }
     }
 
     /** Test seam: the engine cannot be started in a JVM unit test. */
@@ -148,11 +184,25 @@ object YtDlp {
             (state as? State.Ready)?.let { return it }
             val checked = try {
                 YoutubeDL.init(context.applicationContext)
-                val request = YoutubeDLRequest(emptyList<String>()).addOption("--version")
-                val response = YoutubeDL.execute(request)
-                val version = response.out.lineSequence().lastOrNull { it.isNotBlank() }?.trim().orEmpty()
-                if (response.exitCode != 0 || version.isEmpty()) {
-                    State.Broken(response.err.trim().ifEmpty { "yt-dlp printed no version" }.take(200))
+                fun probeVersion(): Pair<Int, String> {
+                    val request = YoutubeDLRequest(emptyList<String>()).addOption("--version")
+                    val response = YoutubeDL.execute(request)
+                    val version = response.out.lineSequence().lastOrNull { it.isNotBlank() }?.trim().orEmpty()
+                    return response.exitCode to version
+                }
+                var (code, version) = probeVersion()
+                if (code == 0 && version.isNotEmpty() && isOlderThan(version, MIN_USEFUL)) {
+                    // A year-old payload cannot read Instagram any more; try once to get a
+                    // current one before declaring the engine ready.
+                    refreshIfStale(context.applicationContext, version)
+                    val after = runCatching { probeVersion() }.getOrNull()
+                    if (after != null && after.first == 0 && after.second.isNotEmpty()) {
+                        code = after.first
+                        version = after.second
+                    }
+                }
+                if (code != 0 || version.isEmpty()) {
+                    State.Broken("yt-dlp printed no version".take(200))
                 } else {
                     State.Ready(version)
                 }
