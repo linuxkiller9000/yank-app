@@ -575,6 +575,41 @@ class MainActivity : AppCompatActivity() {
      * wants everything in one folder. The row he picks on the sheet decides which of
      * the two it is, so there is no per-mode setting left to get out of step.
      */
+    /** A cookie string he copied out of a browser, kept per site and never required. */
+    private fun askForCookie(onSaved: () -> Unit) {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+        }
+        val site = android.widget.EditText(this).apply {
+            hint = "instagram.com"
+            setSingleLine(true)
+        }
+        val value = android.widget.EditText(this).apply {
+            hint = "sessionid=...; csrftoken=..."
+            setSingleLine(false)
+            minLines = 3
+        }
+        column.addView(site)
+        column.addView(value)
+        AlertDialog.Builder(this)
+            .setTitle("Paste cookies")
+            .setView(column)
+            .setPositiveButton("Save") { _, _ ->
+                val host = site.text.toString().trim()
+                val cookie = value.text.toString().trim()
+                if (host.isBlank() || cookie.isBlank()) {
+                    toast("A site and a cookie are both needed.")
+                    return@setPositiveButton
+                }
+                CookieStore.put(this, host, cookie)
+                toast("Cookies saved for $host.")
+                onSaved()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun chooseFolder() {
         val options = arrayOf("Music for songs, Movies for videos", "Everything in Download/Yank")
         val together = prefs.audioFolder == "Download/Yank" && prefs.videoFolder == "Download/Yank"
@@ -708,11 +743,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         val cookiesState = dialog.findViewById<TextView>(R.id.cookies_state)
-        cookiesState.text = if (prefs.cookiesPath.isNotBlank()) {
-            prefs.cookiesLabel.ifBlank { "Cookies loaded." }
-        } else {
-            "None. Instagram, Vimeo and Reddit need one."
+        fun renderCookies() {
+            val stored = CookieStore.all(this)
+            cookiesState.text = when {
+                stored.isNotEmpty() -> stored.size.toString() + " site" + (if (stored.size == 1) "" else "s") +
+                    " with cookies he added: " + stored.keys.joinToString(", ")
+                prefs.cookiesPath.isNotBlank() -> prefs.cookiesLabel.ifBlank { "Cookies loaded." }
+                else -> "Optional. Only private posts need one."
+            }
         }
+        renderCookies()
         dialog.findViewById<TextView>(R.id.login_state).text =
             if (prefs.cookiesPath.isNotBlank()) {
                 "Cookies in place. Add another site any time."
@@ -724,8 +764,23 @@ class MainActivity : AppCompatActivity() {
             chooseSiteToSignIn()
         }
         dialog.findViewById<View>(R.id.cookies_row).setOnClickListener {
-            pickCookies.launch(arrayOf("text/plain", "application/octet-stream", "*/*"))
-            dialog.dismiss()
+            val stored = CookieStore.all(this)
+            val options = mutableListOf("Paste a cookie for a site", "Import a cookies.txt file")
+            if (stored.isNotEmpty()) options.add("Remove the cookies he added")
+            AlertDialog.Builder(this)
+                .setTitle("Cookies")
+                .setItems(options.toTypedArray()) { _, which ->
+                    when (which) {
+                        0 -> askForCookie { renderCookies() }
+                        1 -> pickCookies.launch(arrayOf("text/plain", "application/octet-stream", "*/*"))
+                        else -> {
+                            CookieStore.clear(this)
+                            renderCookies()
+                            toast("Stored cookies removed.")
+                        }
+                    }
+                }
+                .show()
         }
         dialog.findViewById<View>(R.id.sites_row).setOnClickListener { showSites() }
         dialog.findViewById<View>(R.id.about_row).setOnClickListener {
