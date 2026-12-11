@@ -1,0 +1,158 @@
+package com.linuxkiller9000.yank
+
+import android.content.Context
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import java.io.File
+
+/**
+ * yt-dlp as a library, for the links our own extractors cannot read and for any
+ * link where they fail. The library owns the Python bootstrap: its unpacking,
+ * its PYTHONHOME, its scratch directories. Nothing here re-implements that.
+ *
+ * No ffmpeg is shipped, so only single progressive formats are ever selected.
+ * yt-dlp is used to extract (--dump-single-json) and, when a format is not a
+ * plain ranged URL, to drive our own libaria2c.so. Transfers stay ours: aria2
+ * first, the built-in ranged transfer as the floor.
+ */
+object YtDlp {
+
+    sealed class State {
+        data object NotReady : State()
+        data class Ready(val version: String) : State()
+        data class Broken(val detail: String) : State()
+    }
+
+    @Volatile
+    var state: State = State.NotReady
+        private set
+
+    private val lock = Any()
+
+    /** What the engine is running, for the settings row: the version or the failure. */
+    fun describe(): String = when (val s = state) {
+        is State.Ready -> "yt-dlp ${s.version}"
+        is State.Broken -> "yt-dlp broken: ${s.detail}"
+        State.NotReady -> "yt-dlp starting"
+    }
+
+    /**
+     * Starts the engine and proves it works. A bare init() only unpacks files; the
+     * real check is running the binary with --version, which exercises python, the
+     * zipapp, PYTHONHOME, LD_LIBRARY_PATH and the certificate bundle with no network.
+     */
+    fun ensureReady(context: Context): State {
+        (state as? State.Ready)?.let { return it }
+        synchronized(lock) {
+            (state as? State.Ready)?.let { return it }
+            val checked = try {
+                YoutubeDL.init(context.applicationContext)
+                val request = YoutubeDLRequest(emptyList<String>()).addOption("--version")
+                val response = YoutubeDL.execute(request)
+                val version = response.out.lineSequence().lastOrNull { it.isNotBlank() }?.trim().orEmpty()
+                if (response.exitCode != 0 || version.isEmpty()) {
+                    State.Broken(response.err.trim().ifEmpty { "yt-dlp printed no version" }.take(200))
+                } else {
+                    State.Ready(version)
+                }
+            } catch (t: Throwable) {
+                State.Broken((t.message ?: t.javaClass.simpleName).take(200))
+            }
+            state = checked
+            return checked
+        }
+    }
+
+    /** The engine's own yt-dlp build tag once it has updated itself, or null. */
+    fun updatedVersion(context: Context): String? = runCatching {
+        YoutubeDL.version(context.applicationContext)
+    }.getOrNull()
+
+    /**
+     * Pulls the site's own metadata without downloading anything: one process, no
+     * file written. The caller takes a format's url and http_headers from it and
+     * hands them to the existing transfer.
+     */
+    fun extract(context: Context, url: String): String {
+        requireReady(context)
+        val request = YoutubeDLRequest(url)
+            .addOption("--dump-single-json")
+            .addOption("--no-playlist")
+            .addOption("--no-warnings")
+            .addOption("--no-progress")
+            .addOption("--socket-timeout", "15")
+        return try {
+            YoutubeDL.execute(request).out
+        } catch (t: Throwable) {
+            // The library throws with stderr as the message: that text is the reason.
+            throw NotAvailable((t.message ?: "yt-dlp could not read that link").take(200))
+        }
+    }
+
+    /**
+     * The fallback: yt-dlp drives our own aria2c. Only for a format that is not a
+     * plain ranged URL. One format, never a merge, because there is no ffmpeg.
+     */
+    fun download(
+        context: Context,
+        url: String,
+        formatId: String?,
+        dir: File,
+        processId: String,
+        onProgress: (Float, Long, String) -> Unit,
+        cancelled: () -> Boolean
+    ): File {
+        requireReady(context)
+        dir.mkdirs()
+        val request = YoutubeDLRequest(url)
+            .addOption("--no-playlist")
+            .addOption("--no-mtime")
+            .addOption("--newline")
+            .addOption("--no-warnings")
+            .addOption("--paths", dir.absolutePath)
+            .addOption("-o", "%(title).120B.%(ext)s")
+            .addOption("--downloader", "libaria2c.so")
+            .addOption(
+                "--progress-template",
+                "download:YANK %(progress.downloaded_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s"
+            )
+            .addOption("--print", "after_move:%(filepath)s")
+        if (!formatId.isNullOrBlank()) request.addOption("-f", formatId)
+        var lastLine = ""
+        try {
+            YoutubeDL.execute(request, processId) { _, eta, line ->
+                lastLine = line ?: ""
+                val parsed = parseProgress(lastLine)
+                if (parsed != null) onProgress(parsed.first, eta, lastLine) else onProgress(-1f, eta, lastLine)
+            }
+        } catch (t: Throwable) {
+            if (cancelled()) throw Net.Cancelled()
+            throw NotAvailable((t.message ?: "yt-dlp could not download that link").take(200))
+        }
+        if (cancelled()) throw Net.Cancelled()
+        val files = dir.listFiles()?.filter { it.isFile && it.length() > 0 } ?: emptyList()
+        if (files.isEmpty()) throw NotAvailable(lastLine.ifBlank { "yt-dlp finished without a file." }.take(200))
+        return files.maxByOrNull { it.length() }!!
+    }
+
+    /** Kills a running yt-dlp and its children, by the id the run was started with. */
+    fun cancel(processId: String) {
+        runCatching { YoutubeDL.destroyProcessById(processId) }
+    }
+
+    /** "YANK <done> <total> <speed> <eta>" to a percentage. */
+    internal fun parseProgress(line: String): Pair<Float, Long>? {
+        if (!line.startsWith("YANK ")) return null
+        val parts = line.removePrefix("YANK ").trim().split(' ')
+        val done = parts.getOrNull(0)?.toLongOrNull() ?: return null
+        val total = parts.getOrNull(1)?.toLongOrNull() ?: return null
+        if (total <= 0) return null
+        val percent = (done.toDouble() / total * 100.0).toFloat().coerceIn(0f, 100f)
+        return percent to total
+    }
+
+    private fun requireReady(context: Context) {
+        val s = ensureReady(context)
+        if (s is State.Broken) throw NotAvailable("yt-dlp did not start: ${s.detail}")
+    }
+}
