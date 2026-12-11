@@ -106,7 +106,12 @@ data class Plan(
     val demux: Boolean = false
 )
 
-class NotAvailable(message: String) : Exception(message)
+/**
+ * A link Yank could not read, with an optional trail for the log. The row shows the
+ * sentence; the trail, which can be several attempts long, goes to the copyable log so
+ * a failure is one line on screen and full evidence behind COPY LOG.
+ */
+class NotAvailable(message: String, val trail: String? = null) : Exception(message)
 
 /**
  * Turns a link into streams, and a chosen format back into the streams to fetch.

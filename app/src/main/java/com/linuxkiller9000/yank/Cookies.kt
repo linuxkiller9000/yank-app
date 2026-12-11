@@ -92,7 +92,20 @@ object Cookies {
         val host = Links.host(url)
         if (host.isEmpty()) return null
         val merged = LinkedHashMap<String, String>()
-        listOf(url, "https://$host/", "https://www.$host/", "https://m.$host/").forEach { candidate ->
+        // A sign-in is stored against the site's own domain, and the page being fetched
+        // is often a subdomain of it: www, m, i, api. Asking only about the exact host
+        // found nothing for i.instagram.com and for share links on another host.
+        val base = siteBase(host)
+        val candidates = listOf(
+            url,
+            "https://$host/",
+            "https://$base/",
+            "https://www.$base/",
+            "https://m.$base/",
+            "https://i.$base/",
+            "https://api.$base/"
+        ).distinct()
+        candidates.forEach { candidate ->
             val raw = runCatching { manager.getCookie(candidate) }.getOrNull() ?: return@forEach
             raw.split(";").forEach { piece ->
                 val trimmed = piece.trim()
@@ -100,8 +113,27 @@ object Cookies {
                 if (eq > 0) merged[trimmed.substring(0, eq).trim()] = trimmed.substring(eq + 1).trim()
             }
         }
-        if (merged.isEmpty()) return null
-        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        // What he pasted or imported is merged on top, by name, and never replaces the
+        // jar it did not mention.
+        val pasted = CookieStore.forUrl(context, url)
+        val combined = if (pasted.isNullOrBlank()) {
+            merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        } else {
+            PageCookies.merge(merged.entries.joinToString("; ") { "${it.key}=${it.value}" }, pasted)
+        }
+        if (combined.isBlank()) return null
+        return combined
+    }
+
+    /** The registrable part of a host: "www.instagram.com" -> "instagram.com". */
+    internal fun siteBase(host: String): String {
+        val parts = host.lowercase().split('.').filter { it.isNotBlank() }
+        if (parts.size <= 2) return parts.joinToString(".")
+        // Two-letter country domains often have a second level: example.co.uk.
+        val lastTwo = parts.takeLast(2)
+        val threeOk = parts.size >= 3 && lastTwo.first().length == 2 && lastTwo.last().length == 2
+        val keep = if (threeOk) 3 else 2
+        return parts.takeLast(keep).joinToString(".")
     }
 
     fun forget(context: Context, prefs: Prefs) {

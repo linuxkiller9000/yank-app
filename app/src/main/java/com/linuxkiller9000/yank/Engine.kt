@@ -428,7 +428,7 @@ object Engine {
                 // audio and in video, and a log without it has misled us once already.
                 it.log = buildString {
                     append(raw)
-                    append("\n(mode: ").append(if (item.mode == Mode.VIDEO) "video" else "audio").append(")")
+                    t.trail?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
                     if (route.isNotBlank()) append("\n(route: ").append(route).append(")")
                 }
             }
@@ -444,7 +444,6 @@ object Engine {
                 it.fix = Sites.fixFor(raw)
                 it.log = buildString {
                     append(raw)
-                    append("\n(mode: ").append(if (item.mode == Mode.VIDEO) "video" else "audio").append(")")
                     if (route.isNotBlank()) append("\n(route: ").append(route).append(")")
                     if (path.isNotBlank()) append("\n(transfer: ").append(path).append(")")
                 }

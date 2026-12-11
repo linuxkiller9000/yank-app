@@ -225,126 +225,111 @@ object Own {
         val code = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
             ?: throw NotAvailable("That Instagram link does not point at a single post.")
 
-        val cookie = cookies(url)
-        // The embed page serves a public post's media with no sign-in, so it is tried
-        // before the full page. A private post still needs cookies.
-        val embed = runCatching {
-            Net.get(
-                "https://www.instagram.com/p/$code/embed/captioned/",
-                headers(url, Net.DESKTOP_UA),
-                20000
+        val mediaId = shortcodeToId(code)
+        val trace = mutableListOf<String>()
+        val streams = mutableListOf<MediaStream>()
+
+        fun note(name: String, reply: Net.Reply?) {
+            trace.add(
+                if (reply == null) "$name: no answer"
+                else "$name: HTTP ${reply.code}, ${reply.body.length} bytes, ${describePage(reply.body)}"
             )
-        }.getOrNull()?.body.orEmpty()
-        val pageHeaders = headers("https://www.instagram.com/p/$code/", Net.DESKTOP_UA)
-        val pageJar = pageHeaders["Cookie"]
-        val pageSent = if (pageJar.isNullOrBlank()) "no cookies" else "cookies sent (${pageJar.split(";").count { it.contains("=") }})"
+        }
+
+        fun take(name: String, reply: Net.Reply?) {
+            note(name, reply)
+            if (reply == null || reply.code !in 200..299) return
+            if (streams.isNotEmpty()) return
+            val link = jsonMediaUrl(reply.body) ?: return
+            streams.add(MediaStream(link, MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
+        }
+
+        // A public post is reachable with no session at all if the request looks like the
+        // web app: the app id header and the browser's own fetch headers. The JSON paths
+        // come first because a login interstitial is an HTML page, never JSON.
+        if (mediaId != null) {
+            take(
+                "json __a=1",
+                runCatching {
+                    Net.get("https://www.instagram.com/p/$code/?__a=1&__d=dis", webHeaders(url), 20000)
+                }.getOrNull()
+            )
+            take(
+                "api media info",
+                runCatching {
+                    Net.get("https://i.instagram.com/api/v1/media/$mediaId/info/", appHeaders(url), 20000)
+                }.getOrNull()
+            )
+        }
+        take(
+            "embed",
+            runCatching {
+                Net.get("https://www.instagram.com/p/$code/embed/captioned/", webHeaders(url), 20000)
+            }.getOrNull()
+        )
         val page = runCatching {
-            Net.get(
-                "https://www.instagram.com/p/$code/",
-                pageHeaders + mapOf(
-                    "X-IG-App-ID" to "936619743392459",
-                    "Sec-Fetch-Mode" to "navigate"
-                ),
-                25000
-            )
+            Net.get("https://www.instagram.com/p/$code/", webHeaders(url), 25000)
         }.getOrNull()
+        take("page", page)
 
         val html = page?.body.orEmpty()
-        page?.let { PageCookies.remember("instagram", it) }
-        val title = meta(html, "og:title") ?: meta(embed, "og:title") ?: "Instagram post"
-
-        val streams = mutableListOf<MediaStream>()
-        val extraVersions = mutableListOf<String>()
-        val video = regexFirst(html, """"video_url":"(.*?)"""")
-            ?: meta(html, "og:video")
-            ?: regexFirst(embed, """"video_url":"(.*?)"""")
-            ?: meta(embed, "og:video")
-        if (video != null && video.startsWith("http")) {
-            streams.add(MediaStream(unescape(video), MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
-        }
-        var apiTrace = "no app API call"
-        if (streams.isEmpty()) {
-            val mediaId = shortcodeToId(code)
-            if (mediaId != null) {
-                val api = runCatching {
-                    Net.get(
-                        "https://i.instagram.com/api/v1/media/$mediaId/info/",
-                        mapOf(
-                            "User-Agent" to "Instagram 219.0.0.12.117 Android (33/13; 420dpi; 1080x2400; samsung; SM-G991B; o1s; exynos2100; en_US; 339056359)",
-                            "X-IG-App-ID" to "936619743392459",
-                            "Accept" to "*/*"
-                        ) + (cookie?.let { mapOf("Cookie" to it) } ?: emptyMap()),
-                        20000
-                    )
-                }.getOrNull()
-                apiTrace = if (api == null) {
-                    "app API: no answer"
-                } else {
-                    "app API: HTTP ${api.code}, ${describePage(api.body)}"
-                }
-                if (api != null && api.code in 200..299) {
-                    val items = runCatching {
-                        JSONObject(api.body).getJSONArray("items").optJSONObject(0)
-                    }.getOrNull()
-                    val versions = items?.optJSONArray("video_versions")
-                    if (versions != null) {
-                        for (i in 1 until versions.length()) {
-                            versions.optJSONObject(i)?.optString("url")?.takeIf { it.startsWith("http") }
-                                ?.let { extra -> extraVersions.add(unescape(extra)) }
-                        }
-                    }
-                    if (versions != null && versions.length() > 0) {
-                        val first = versions.optJSONObject(0)
-                        val link = first?.optString("url").orEmpty()
-                        if (link.startsWith("http")) {
-                            streams.add(
-                                MediaStream(
-                                    link,
-                                    MediaStream.Kind.MUXED,
-                                    0,
-                                    "avc",
-                                    "mp4",
-                                    first?.optInt("bitrate")?.div(1000) ?: 0,
-                                    null
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        val title = meta(html, "og:title") ?: "Instagram post"
 
         if (streams.isEmpty()) {
-            val embedJar = headers("https://www.instagram.com/p/$code/embed/captioned/", Net.DESKTOP_UA)["Cookie"]
-            val embedSent = if (embedJar.isNullOrBlank()) "no cookies" else "cookies sent (${embedJar.split(";").count { it.contains("=") }})"
-            val state = "embed $embedSent: " + describePage(embed) +
-                "; page $pageSent: " + (if (page == null) "no answer" else "HTTP ${page.code}, ${describePage(html)}") +
-                "; $apiTrace"
-            if (cookie == null) {
-                throw NotAvailable("Instagram wants you signed in for this post. $state")
-            }
-            throw NotAvailable("Instagram did not hand over a video for this post. $state")
+            // One line on the row. The four attempts and their byte counts go to the log,
+            // and the sign-in is mentioned only as an option, never as a demand.
+            throw NotAvailable(
+                "Instagram did not hand over this post anonymously. If it is private or age gated, sign in under Preferences is optional.",
+                trail = trace.joinToString("\n")
+            )
         }
-
-        // The same post is usually served under several CDN URLs across the embed, the
-        // page and the app API. Hand them all to the transfer as fallbacks.
-        val alsoSeen = listOfNotNull(
-            regexFirst(html, """"video_url":"(.*?)""""),
-            meta(html, "og:video"),
-            regexFirst(embed, """"video_url":"(.*?)""""),
-            meta(embed, "og:video")
-        ).map { unescape(it) }.filter { it.startsWith("http") } + extraVersions
-        val chosen = streams.first()
-        val extras = (alsoSeen + streams.drop(1).map { it.url })
-            .filter { it != chosen.url }.distinct()
         return MediaInfo(
             title = title,
             uploader = "",
             durationSec = 0,
-            streams = listOf(chosen.copy(alternates = (chosen.alternates + extras).distinct())),
+            streams = streams,
             subtitles = emptyList(),
             site = "Instagram"
         )
+    }
+
+    /** What the web app sends: the app id plus the fetch headers a browser adds itself. */
+    private fun webHeaders(url: String): MutableMap<String, String> =
+        headers(url, Net.MOBILE_UA).apply {
+            put("X-IG-App-ID", "936619743392459")
+            put("Sec-Fetch-Site", "none")
+            put("Sec-Fetch-Mode", "navigate")
+            put("Sec-Fetch-Dest", "document")
+            put("Sec-Fetch-User", "?1")
+            put("Upgrade-Insecure-Requests", "1")
+            put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        }
+
+    /** What the Android app sends, which is what the media API answers. */
+    private fun appHeaders(url: String): MutableMap<String, String> {
+        val map = mutableMapOf(
+            "User-Agent" to "Instagram 219.0.0.12.117 Android (33/13; 420dpi; 1080x2400; samsung; SM-G991B; o1s; exynos2100; en_US; 339056359)",
+            "X-IG-App-ID" to "936619743392459",
+            "Accept" to "*/*",
+            "Accept-Language" to "en-US,en;q=0.9"
+        )
+        cookies(url)?.let { map["Cookie"] = it }
+        return map
+    }
+
+    /** The first media URL in a JSON body, whichever shape Instagram used. */
+    private fun jsonMediaUrl(body: String): String? {
+        val patterns = listOf(
+            """"video_url":"(.*?)"""",
+            """"playable_url":"(.*?)"""",
+            """"url":"(https:[^"]+?\.mp4[^"]*)""""
+        )
+        for (pattern in patterns) {
+            val found = regexFirst(body, pattern) ?: continue
+            val link = unescape(found)
+            if (link.startsWith("http")) return link
+        }
+        return null
     }
 
     private fun shortcodeToId(code: String): String? {
@@ -467,6 +452,10 @@ object Own {
      * login wall and a JavaScript shell fail the same way but need different fixes, and
      * the difference is invisible from the outside.
      */
+    /** The first line of a response body, short enough for a row. */
+    private fun firstLine(body: String): String =
+        body.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }?.take(80).orEmpty()
+
     private fun describePage(body: String): String {
         val lower = body.lowercase()
         return when {
