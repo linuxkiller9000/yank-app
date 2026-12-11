@@ -208,7 +208,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="None. Instagram, Vimeo and Reddit need one."
+                    android:text="None. Instagram and Facebook use one for private posts."
                     android:textSize="11.5sp"
                     android:textColor="@color/text_secondary" />
             </LinearLayout>
@@ -252,7 +252,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Instagram, Vimeo and Reddit need a signed-in session."
+                    android:text="Instagram and Facebook need one for private posts."
                     android:textSize="11.5sp"
                     android:textColor="@color/text_secondary" />
             </LinearLayout>
