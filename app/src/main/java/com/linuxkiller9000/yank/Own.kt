@@ -247,9 +247,15 @@ object Own {
         val streams = mutableListOf<MediaStream>()
 
         fun note(name: String, reply: Net.Reply?) {
+            val verdict = when {
+                reply == null -> "no answer"
+                instagramHasPost(reply.body, code) -> "the post is in it"
+                reply.body.length < 4000 -> "a short page, probably a wall"
+                else -> "${reply.body.length} bytes, no post data"
+            }
             trace.add(
                 if (reply == null) "$name: no answer"
-                else "$name: HTTP ${reply.code}, ${reply.body.length} bytes, ${describePage(reply.body)}"
+                else "$name: HTTP ${reply.code}, ${reply.body.length} bytes, $verdict"
             )
         }
 
@@ -257,28 +263,22 @@ object Own {
             note(name, reply)
             if (reply == null || reply.code !in 200..299) return
             if (streams.isNotEmpty()) return
-            val link = jsonMediaUrl(reply.body) ?: return
+            val link = instagramMediaUrl(reply.body, code) ?: return
             streams.add(MediaStream(link, MediaStream.Kind.MUXED, 0, "avc", "mp4", 0, null))
         }
 
         // A public post is reachable with no session at all if the request looks like the
         // web app: the app id header and the browser's own fetch headers. The JSON paths
         // come first because a login interstitial is an HTML page, never JSON.
-        if (mediaId != null) {
-            take(
-                "api media info",
-                runCatching {
-                    Net.get("https://i.instagram.com/api/v1/media/$mediaId/info/", appHeaders(link), 20000)
-                }.getOrNull()
-            )
-        }
-        if (code.isNotBlank()) {
-            take(
-                "json __a=1",
-                runCatching {
-                    Net.get("https://www.instagram.com/p/$code/?__a=1&__d=dis", webHeaders(link), 20000)
-                }.getOrNull()
-            )
+        // The page is the richest document and carries the post for a public link, so it
+        // goes first; the embed is the second copy. The JSON endpoint and the media API
+        // are last: one is gone and the other wants a session, and neither should cost
+        // him time before the two that work.
+        val page = runCatching {
+            Net.get(if (code.isNotBlank()) "https://www.instagram.com/p/$code/" else link, webHeaders(link), 25000)
+        }.getOrNull()
+        take("page", page)
+        if (streams.isEmpty() && code.isNotBlank()) {
             take(
                 "embed",
                 runCatching {
@@ -286,19 +286,31 @@ object Own {
                 }.getOrNull()
             )
         }
-        val page = runCatching {
-            Net.get(if (code.isNotBlank()) "https://www.instagram.com/p/$code/" else link, webHeaders(link), 25000)
-        }.getOrNull()
-        take("page", page)
+        if (streams.isEmpty() && code.isNotBlank()) {
+            take(
+                "json __a=1",
+                runCatching {
+                    Net.get("https://www.instagram.com/p/$code/?__a=1&__d=dis", webHeaders(link), 20000)
+                }.getOrNull()
+            )
+        }
+        if (streams.isEmpty() && mediaId != null) {
+            take(
+                "api media info",
+                runCatching {
+                    Net.get("https://i.instagram.com/api/v1/media/$mediaId/info/", appHeaders(link), 20000)
+                }.getOrNull()
+            )
+        }
 
         val html = page?.body.orEmpty()
         val title = meta(html, "og:title") ?: "Instagram post"
 
         if (streams.isEmpty()) {
-            // One line on the row. The four attempts and their byte counts go to the log,
-            // and the sign-in is mentioned only as an option, never as a demand.
+            // Every attempt has been checked for the post itself, not for words. Only now
+            // is a sign-in worth mentioning, and only as an option.
             throw NotAvailable(
-                "Instagram did not hand over this post anonymously. If it is private or age gated, sign in under Preferences is optional.",
+                "No post data came back for that link. A private or age-gated post needs an optional sign-in under Preferences.",
                 trail = trace.joinToString("\n")
             )
         }
@@ -334,6 +346,45 @@ object Own {
         )
         cookies(url)?.let { map["Cookie"] = it }
         return map
+    }
+
+    /**
+     * The post's media out of a page or an embed, found structurally rather than by
+     * looking for words: the video url, the video versions list, or the shared data and
+     * graphql blobs Instagram ships in every post document. A page that merely contains
+     * the word "login" is still a post page; a page without any of these is not.
+     */
+    internal fun instagramMediaUrl(body: String, code: String): String? {
+        if (body.isBlank()) return null
+        val patterns = listOf(
+            """"video_url":"(.*?)"""",
+            """"video_versions":\[\{"type":\d+,"url":"(.*?)"""",
+            """"src":"(https:[^"]+?\.mp4[^"]*)"""",
+            """"contentUrl":"(https:[^"]+?\.mp4[^"]*)""""
+        )
+        for (pattern in patterns) {
+            val found = regexFirst(body, pattern) ?: continue
+            val link = unescape(found).replace("\\u0026", "&").replace("\\/", "/")
+            if (link.startsWith("http")) return link
+        }
+        // The shared data and graphql blobs keep the same keys but escaped inside a JSON
+        // string, so the same search runs over the unescaped body as well.
+        val relaxed = body.replace("\\u0026", "&").replace("\\/", "/").replace("&amp;", "&")
+        for (pattern in patterns) {
+            val found = regexFirst(relaxed, pattern) ?: continue
+            val link = unescape(found)
+            if (link.startsWith("http")) return link
+        }
+        return null
+    }
+
+    /** True when a page carries the post itself, judged by what is in it, not by words. */
+    internal fun instagramHasPost(body: String, code: String): Boolean {
+        if (body.isBlank()) return false
+        if (instagramMediaUrl(body, code) != null) return true
+        val hasPayload = body.contains("shortcode_media") || body.contains("_sharedData") ||
+            body.contains("xdt_api__v1__media") || body.contains("\"graphql\"")
+        return hasPayload && body.contains(code)
     }
 
     /** The first media URL in a JSON body, whichever shape Instagram used. */
