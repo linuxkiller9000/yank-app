@@ -58,7 +58,10 @@ object Own {
             "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language" to "en-US,en;q=0.9"
         )
-        cookies(url)?.let { map["Cookie"] = it }
+        // The site's own cookies first, then whatever it handed us on this session's page.
+        val site = siteName(url)?.lowercase()
+        val merged = PageCookies.merge(cookies(url).orEmpty(), site?.let { PageCookies.forSite(it) }.orEmpty())
+        if (merged.isNotBlank()) map["Cookie"] = merged
         return map
     }
 
@@ -70,6 +73,7 @@ object Own {
             throw NotAvailable("TikTok answered HTTP ${reply.code}. Try again in a moment.")
         }
         val html = reply.body
+        PageCookies.remember("tiktok", reply)
 
         val scope = runCatching {
             val json = scriptJson(html, "__UNIVERSAL_DATA_FOR_REHYDRATION__")
@@ -242,6 +246,7 @@ object Own {
         }.getOrNull()
 
         val html = page?.body.orEmpty()
+        page?.let { PageCookies.remember("instagram", it) }
         val title = meta(html, "og:title") ?: meta(embed, "og:title") ?: "Instagram post"
 
         val streams = mutableListOf<MediaStream>()
@@ -357,6 +362,7 @@ object Own {
             val reply = runCatching { Net.get(attempt, headers(url, Net.DESKTOP_UA), 25000) }.getOrNull() ?: continue
             if (reply.code !in 200..299) continue
             html = reply.body
+            PageCookies.remember("facebook", reply)
             if (html.contains("playable_url") || html.contains("hd_src")) break
         }
 

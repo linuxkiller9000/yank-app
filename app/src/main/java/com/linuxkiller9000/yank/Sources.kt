@@ -32,6 +32,41 @@ data class MediaStream(
     val isAac: Boolean get() = ext == "m4a"
 }
 
+/**
+ * Cookies a site handed us on the page response. TikTok signs the file URLs it puts in
+ * its own page against the session that loaded it, so a request that carries none of
+ * those cookies is refused by the CDN even though the page was served fine. They are
+ * kept per site for the life of the process and merged into the transfer's headers.
+ */
+object PageCookies {
+
+    private val jar = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun remember(site: String, reply: Net.Reply) {
+        val handed = reply.headers.entries
+            .filter { it.key.equals("Set-Cookie", ignoreCase = true) }
+            .flatMap { it.value }
+            .map { it.substringBefore(';').trim() }
+            .filter { it.contains('=') && !it.startsWith("=") }
+        if (handed.isEmpty()) return
+        jar[site] = merge(jar[site].orEmpty(), handed.joinToString("; "))
+    }
+
+    fun forSite(site: String): String? = jar[site]?.takeIf { it.isNotBlank() }
+
+    fun forget() = jar.clear()
+
+    /** Later cookies win by name; nothing is sent twice. */
+    fun merge(first: String, second: String): String {
+        val pairs = (first.split(';') + second.split(';'))
+            .map { it.trim() }
+            .filter { it.contains('=') }
+        val byName = LinkedHashMap<String, String>()
+        for (pair in pairs) byName[pair.substringBefore('=').trim()] = pair
+        return byName.values.joinToString("; ")
+    }
+}
+
 data class Subtitle(val url: String, val lang: String, val name: String, val ext: String)
 
 data class MediaInfo(

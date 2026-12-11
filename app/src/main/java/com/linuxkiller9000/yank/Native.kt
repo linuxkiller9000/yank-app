@@ -251,8 +251,10 @@ object Native {
                 lastFailure = t
             }
         }
+        val lastHost = runCatching { Links.host(urls.last()) }.getOrNull().orEmpty()
         throw NotAvailable(
-            "Every file URL for this link was refused (${urls.size} tried). Last: " +
+            "Every file URL for this link was refused (${urls.size} tried" +
+                (if (lastHost.isNotBlank()) ", last from $lastHost" else "") + "): " +
                 (lastFailure?.message ?: "no reason given")
         )
     }
@@ -296,7 +298,16 @@ object Native {
         // cookie is asked for under the site's domain. Without this the TikTok CDN
         // answers 403 to a file URL the reader had just been given.
         val cookieUrl = referer ?: pageUrl
-        Sources.cookieFor?.invoke(cookieUrl)?.takeIf { it.isNotBlank() }?.let { map["Cookie"] = it }
+        val site = when {
+            host.contains("tiktok") -> "tiktok"
+            host.contains("instagram") || host.contains("cdninstagram") -> "instagram"
+            host.contains("facebook") || host.contains("fbcdn") -> "facebook"
+            else -> null
+        }
+        val stored = Sources.cookieFor?.invoke(cookieUrl).orEmpty()
+        val fromPage = site?.let { PageCookies.forSite(it) }.orEmpty()
+        val cookie = PageCookies.merge(stored, fromPage)
+        if (cookie.isNotBlank()) map["Cookie"] = cookie
         return map
     }
 
