@@ -39,12 +39,16 @@ class UpdateFeedTest {
         for (current in listOf("0.5.1-snapshot.1", "0.5.2-snapshot.1", "0.5.3-snapshot.1", "0.5.4-snapshot.1", "0.5.5-snapshot.1")) {
             val (release, message) = UpdateChecker.choose(releases, current, snapshotBuild = true, skipped = "")
             println("CHOOSE current=$current -> ${release?.version ?: "none"} :: $message")
-            if (current != "0.5.5-snapshot.1") {
-                assertTrue("a snapshot build on $current was not offered the newest snapshot: $message", release != null)
-            } else {
-                assertTrue("a build on the newest snapshot was offered an update: ${release?.version}", release == null)
-            }
+            assertTrue("a snapshot build on $current was not offered the newest snapshot: $message", release != null)
         }
+        // The build that is already the newest snapshot must not be offered itself.
+        val newest = releases.filter { it.version.startsWith("snapshot-") }
+            .maxWithOrNull { a, b -> UpdateChecker.compare(a.version, b.version) }!!
+        val newestInstalled = newest.version.removePrefix("snapshot-") + "-snapshot.1"
+        val (self, selfMessage) = UpdateChecker.choose(releases, newestInstalled, snapshotBuild = true, skipped = "")
+        println("CHOOSE current=$newestInstalled -> ${self?.version ?: "none"} :: $selfMessage")
+        assertTrue("a build on the newest snapshot was offered an update: ${self?.version}", self == null)
+
         // A release build must still see only stable releases.
         val (stableRelease, stableMessage) = UpdateChecker.choose(releases, "0.5.0", snapshotBuild = false, skipped = "")
         println("CHOOSE stable current=0.5.0 -> ${stableRelease?.version ?: "none"} :: $stableMessage")
