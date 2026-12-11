@@ -506,6 +506,51 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * What this build is, and what it is built on. The licences are not decoration:
+     * Yank ships aria2 and NewPipe Extractor binaries, and both are copyleft.
+     */
+    private fun showAbout() {
+        val version = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrDefault("unknown")
+        val body = buildString {
+            appendLine("Yank $version")
+            appendLine()
+            appendLine("NewPipe Extractor v0.27.1 - GPL-3.0")
+            appendLine("Where YouTube and SoundCloud extraction comes from.")
+            appendLine("github.com/TeamNewPipe/NewPipeExtractor")
+            appendLine()
+            appendLine("aria2 1.35.0 - GPL-2.0")
+            appendLine("The downloader that does the transfer.")
+            appendLine("github.com/aria2/aria2")
+            appendLine()
+            appendLine("aria2lib - Apache-2.0")
+            appendLine("Packages aria2 for Android.")
+            appendLine("github.com/devgianlu/aria2lib")
+            appendLine()
+            appendLine("AndroidX - Apache-2.0")
+            appendLine()
+            append("Yank itself is GPL-3.0. Its source is at github.com/linuxkiller9000/yank-app")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("About Yank")
+            .setMessage(body)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Copy", null)
+            .create()
+            .also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("Yank about", body))
+                        toast("Copied.")
+                    }
+                }
+            }
+            .show()
+    }
+
     private fun chooseFolder() {
         val options = if (mode == Engine.Mode.VIDEO) {
             arrayOf("Movies/Yank", "Download/Yank")
@@ -656,6 +701,10 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
         }
         dialog.findViewById<View>(R.id.sites_row).setOnClickListener { showSites() }
+        dialog.findViewById<View>(R.id.about_row).setOnClickListener {
+            dialog.dismiss()
+            showAbout()
+        }
 
         dialog.findViewById<View>(R.id.check_updates_row).setOnClickListener {
             val status = dialog.findViewById<TextView>(R.id.update_check_status)
