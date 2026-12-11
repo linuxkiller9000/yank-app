@@ -322,12 +322,9 @@ class MainActivity : AppCompatActivity() {
                     queueDirect(link)
                     return@runOnUiThread
                 }
-                val labels = choices.map { "${it.label}   ${it.detail}" }.toTypedArray()
-                AlertDialog.Builder(this)
-                    .setTitle("What do you want from this link?")
-                    .setItems(labels) { _, index -> queueChoice(link, choices[index]) }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+                FormatSheet.show(this, "What do you want from this link?", choices) { picked ->
+                    queueChoice(link, picked)
+                }
             }
         }.start()
     }

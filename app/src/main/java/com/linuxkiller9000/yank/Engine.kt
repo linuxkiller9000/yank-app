@@ -47,7 +47,9 @@ object Engine {
         val detail: String,
         val formatSelector: String,
         val mode: Mode,
-        val sizeBytes: Long?
+        val sizeBytes: Long?,
+        /** The row the sheet offers first: the best one that fits a phone. */
+        val suggested: Boolean = false
     )
 
     fun snapshot(): List<Item> = synchronized(lock) { items.toList() }
@@ -135,17 +137,40 @@ object Engine {
         // straight to the row, where the router's own sentence explains it.
         if (Router.route(url).path == Router.Path.UNSUPPORTED) return emptyList()
         return runCatching {
-            Native.options(url, SiteProfiles.isAudioOnly(url)).map { option ->
+            val audioOnly = SiteProfiles.isAudioOnly(url)
+            val options = Native.options(url, audioOnly)
+            val suggestAt = suggestedIndex(options, audioOnly)
+            options.mapIndexed { index, option ->
                 Choice(
                     label = option.label,
                     detail = option.detail,
                     formatSelector = option.selector,
                     mode = if (option.video) Mode.VIDEO else Mode.AUDIO,
-                    sizeBytes = option.sizeBytes
+                    sizeBytes = option.sizeBytes,
+                    suggested = index == suggestAt
                 )
             }
         }.getOrDefault(emptyList())
     }
+
+    /**
+     * The row worth offering first: for a video, the highest resolution at 1080p or
+     * below with a known size, falling back to the highest that exists; for audio,
+     * the first audio row. A resolution nobody can size is not suggested.
+     */
+    internal fun suggestedIndex(options: List<Option>, audioOnly: Boolean): Int {
+        if (options.isEmpty()) return -1
+        if (audioOnly) return options.indexOfFirst { !it.video }
+        val video = options.withIndex().filter { it.value.video }
+        val atMost1080 = video.filter { heightOf(it.value.label) in 1..1080 }
+        val pool = atMost1080.ifEmpty { video }
+        return pool.firstOrNull { it.value.sizeBytes != null }?.index
+            ?: pool.firstOrNull()?.index
+            ?: -1
+    }
+
+    private fun heightOf(label: String): Int =
+        label.removeSuffix("p").toIntOrNull() ?: 0
 
     fun isBusy(): Boolean = busy.get()
 
