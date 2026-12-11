@@ -66,6 +66,8 @@ object FormatSheet {
             }) }
         }
 
+        content.addView(footer(activity, choices))
+
         val scroller = ScrollView(activity).apply {
             addView(content)
             setBackgroundColor(color(activity, R.color.card))
@@ -82,6 +84,24 @@ object FormatSheet {
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color(activity, R.color.card)))
         }
         sheet.show()
+    }
+
+    /**
+     * Where the file lands and how much room is left, before he commits to a size.
+     * The folder is the one he picked; free space is the shared storage he will write
+     * into, not the app's private scratch folder, so the number is the one that matters.
+     */
+    private fun footer(context: Context, choices: List<Engine.Choice>): TextView = TextView(context).apply {
+        val prefs = Prefs(context)
+        val folder = prefs.folderFor(if (choices.any { it.mode == Engine.Mode.VIDEO }) Engine.Mode.VIDEO else Engine.Mode.AUDIO)
+        val free = runCatching {
+            val stat = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().absolutePath)
+            stat.availableBytes
+        }.getOrNull()
+        text = if (free != null) "Saves to $folder · ${Media.humanSize(free)} free" else "Saves to $folder"
+        textSize = 11.5f
+        setTextColor(color(context, R.color.text_secondary))
+        setPadding(0, dp(context, 10), 0, 0)
     }
 
     private fun heading(context: Context, text: String): TextView = TextView(context).apply {
