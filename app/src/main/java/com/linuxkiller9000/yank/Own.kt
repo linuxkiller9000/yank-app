@@ -235,10 +235,13 @@ object Own {
                 20000
             )
         }.getOrNull()?.body.orEmpty()
+        val pageHeaders = headers("https://www.instagram.com/p/$code/", Net.DESKTOP_UA)
+        val pageJar = pageHeaders["Cookie"]
+        val pageSent = if (pageJar.isNullOrBlank()) "no cookies" else "cookies sent (${pageJar.split(";").count { it.contains("=") }})"
         val page = runCatching {
             Net.get(
                 "https://www.instagram.com/p/$code/",
-                headers(url, Net.DESKTOP_UA) + mapOf(
+                pageHeaders + mapOf(
                     "X-IG-App-ID" to "936619743392459",
                     "Sec-Fetch-Mode" to "navigate"
                 ),
@@ -306,9 +309,10 @@ object Own {
         }
 
         if (streams.isEmpty()) {
-            val state = "embed: " + describePage(embed) +
-                "; page: " + (if (page == null) "no answer" else "HTTP ${page.code}, ${describePage(html)}") +
-                "; " + (if (cookie == null) "no cookies were sent" else "cookies were sent")
+            val embedJar = headers("https://www.instagram.com/p/$code/embed/captioned/", Net.DESKTOP_UA)["Cookie"]
+            val embedSent = if (embedJar.isNullOrBlank()) "no cookies" else "cookies sent (${embedJar.split(";").count { it.contains("=") }})"
+            val state = "embed $embedSent: " + describePage(embed) +
+                "; page $pageSent: " + (if (page == null) "no answer" else "HTTP ${page.code}, ${describePage(html)}")
             if (cookie == null) {
                 throw NotAvailable("Instagram wants you signed in for this post. $state")
             }
@@ -364,13 +368,18 @@ object Own {
         var html = ""
         val trace = mutableListOf<String>()
         for (attempt in attempts) {
-            val sent = if (cookies(url) != null) "with cookies" else "no cookies"
-            val reply = runCatching { Net.get(attempt, headers(url, Net.DESKTOP_UA), 25000) }.getOrNull()
+            // The cookies are looked up for the page actually being fetched, not for the
+            // link he pasted. A fb.watch short link carries no cookies of its own, while
+            // the facebook.com page it points at carries all of them.
+            val attemptHeaders = headers(attempt, Net.DESKTOP_UA)
+            val jar = attemptHeaders["Cookie"]
+            val sent = if (jar.isNullOrBlank()) "no cookies" else "cookies sent (${jar.split(";").count { it.contains("=") }})"
+            val reply = runCatching { Net.get(attempt, attemptHeaders, 25000) }.getOrNull()
             if (reply == null) {
-                trace.add("${Links.host(attempt)}: no answer")
+                trace.add("${Links.host(attempt)} $sent: no answer")
                 continue
             }
-            trace.add("${Links.host(attempt)}: HTTP ${reply.code} $sent, ${describePage(reply.body)}")
+            trace.add("${Links.host(attempt)} $sent: HTTP ${reply.code}, ${describePage(reply.body)}")
             if (reply.code !in 200..299) continue
             html = reply.body
             PageCookies.remember("facebook", reply)

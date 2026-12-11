@@ -197,6 +197,19 @@ object Media {
         }
     }
 
+    /** How long a file runs, in seconds, or 0 when it cannot be read. */
+    fun durationSeconds(file: File): Double = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            ms / 1000.0
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrDefault(0.0)
+
     fun humanSize(bytes: Long): String = when {
         bytes >= 1_000_000_000L -> String.format("%.1f GB", bytes / 1_000_000_000.0)
         bytes >= 1_000_000L -> String.format("%.1f MB", bytes / 1_000_000.0)

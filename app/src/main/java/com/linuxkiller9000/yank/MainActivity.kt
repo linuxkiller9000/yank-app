@@ -510,23 +510,41 @@ class MainActivity : AppCompatActivity() {
             appendLine()
             append("Yank itself is GPL-3.0. Its source is at github.com/linuxkiller9000/yank-app")
         }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("About Yank")
             .setMessage(body)
             .setPositiveButton("Close", null)
             .setNeutralButton("Copy", null)
             .create()
-            .also { dialog ->
-                dialog.setOnShowListener {
-                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                        getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(android.content.ClipData.newPlainText("Yank about", body))
-                        toast("Copied.")
-                    }
-                }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Yank about", dialog.findViewById<android.widget.TextView>(android.R.id.message)?.text ?: body))
+                toast("Copied.")
             }
-            .show()
+        }
+        dialog.show()
+        // The audio splitter is the one piece that cannot be tested off the phone, so the
+        // app tests it on the phone with the clip it ships, and says what happened.
+        Thread {
+            val line = splitterCheck()
+            runOnUiThread {
+                if (!isFinishing) dialog.setMessage(body + "\n\n" + line)
+            }
+        }.apply { name = "yank-splitter-check"; start() }
     }
+
+    /** Runs the demux on the bundled clip and reports the length of what came out. */
+    private fun splitterCheck(): String = runCatching {
+        val clip = java.io.File(cacheDir, "demux-clip.mp4")
+        assets.open("demux-clip.mp4").use { input -> clip.outputStream().use { input.copyTo(it) } }
+        val out = java.io.File(cacheDir, "demux-clip.m4a")
+        out.delete()
+        val ext = Media.stripAudio(clip, out)
+            ?: return@runCatching "Audio splitter: found no audio track in the test clip."
+        val seconds = Media.durationSeconds(out)
+        "Audio splitter: ${"%.1f".format(seconds)} s of sound out of a 2.0 s test clip ($ext, ${out.length()} bytes)."
+    }.getOrElse { t -> "Audio splitter: failed (${t.message ?: "no reason given"})." }
 
     /**
      * One choice, both kinds: a song goes to Music and a video to Movies unless he
