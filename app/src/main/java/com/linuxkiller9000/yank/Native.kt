@@ -50,7 +50,7 @@ object Native {
         val (artist, title) = Links.spotifyTrack(url)
             ?: throw NotAvailable("Spotify did not say what that track is. Try the link again.")
         val match = Sources.findTrack(artist, title)
-            ?: throw NotAvailable("No good match for $artist - $title")
+            ?: throw NotAvailable("No good match for $artist - $title. ${Sources.lastTrackTrace}")
         return Target(match.url, match, "$artist - $title")
     }
 
@@ -144,8 +144,16 @@ object Native {
     ) {
         val context = appContext ?: throw NotAvailable("The download backend is not ready yet.")
         var lastPercent = -1
-        var path = if (Aria2.start(context)) "via aria2" else "via built-in"
+        val ariaReady = Aria2.start(context)
+        var path = if (ariaReady) {
+            "via aria2"
+        } else {
+            "via built-in (aria2 did not start: ${Aria2.lastError() ?: "no reason given"})"
+        }
         lastPath = path
+        // Say it on the row straight away: a reason only shown at 100% is a reason
+        // nobody reads.
+        if (!ariaReady) listener.onDetail("$label · $path")
 
         fun report(done: Long, total: Long, speed: Long) {
             if (total > 0) {
@@ -184,7 +192,7 @@ object Native {
                         } else {
                             val failure = aria.exceptionOrNull()
                             if (failure is Net.Cancelled) throw failure
-                            path = "via built-in"
+                            path = "via built-in (aria2: ${failure?.message?.take(50) ?: "stopped"})"
                             lastPath = path
                             Net.download(pieceUrl, headers, pieceFile, { _, _ -> }, { cancelRequested })
                         }

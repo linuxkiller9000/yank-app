@@ -216,11 +216,29 @@ object Sources {
         )
     }
 
+    /**
+     * The bitrates a resolution can plausibly carry, in kbps. An estimate outside
+     * its own resolution's band is not a size, it is a misread number, and a wrong
+     * size makes the whole list look broken.
+     */
+    internal fun bitrateBand(height: Int): IntRange = when {
+        height <= 0 -> 24..512          // audio only
+        height <= 144 -> 30..600
+        height <= 240 -> 60..900
+        height <= 360 -> 100..1500
+        height <= 480 -> 200..2500
+        height <= 720 -> 400..5000
+        height <= 1080 -> 700..10000
+        height <= 1440 -> 1500..25000
+        else -> 2000..60000
+    }
+
     /** Sizes the extractor did not give: bitrate times length, when both look sane. */
-    private fun withSizes(streams: List<MediaStream>, durationSec: Long): List<MediaStream> {
+    internal fun withSizes(streams: List<MediaStream>, durationSec: Long): List<MediaStream> {
         if (durationSec <= 0) return streams
-        return streams.map { stream ->
+        val estimated = streams.map { stream ->
             if (stream.sizeBytes != null || stream.bitrateKbps <= 0) return@map stream
+            if (stream.bitrateKbps !in bitrateBand(stream.height)) return@map stream
             val bytes = stream.bitrateKbps * 1000L / 8L * durationSec
             // A guard against an extractor reporting bits-per-second where kbps was
             // expected: an hour of video that claims to be 3 GB is not plausible.
@@ -230,6 +248,28 @@ object Sources {
                 stream
             }
         }
+        return dropOutOfLineSizes(estimated)
+    }
+
+    /**
+     * A smaller resolution cannot be bigger than a larger one. Where the numbers
+     * disagree, the number that cannot be right is dropped rather than shown: the
+     * row then says the size is unknown, which is honest.
+     */
+    internal fun dropOutOfLineSizes(streams: List<MediaStream>): List<MediaStream> {
+        val video = streams.filter { it.kind != MediaStream.Kind.AUDIO && it.sizeBytes != null }
+            .sortedByDescending { it.height }
+        val rejected = mutableSetOf<String>()
+        for (i in 1 until video.size) {
+            val lower = video[i]
+            val higher = video[i - 1]
+            val lowBytes = lower.sizeBytes ?: continue
+            val highBytes = higher.sizeBytes ?: continue
+            // A lower resolution can never be bigger than a higher one.
+            if (lowBytes >= highBytes) rejected.add(lower.url)
+        }
+        if (rejected.isEmpty()) return streams
+        return streams.map { if (it.url in rejected) it.copy(sizeBytes = null) else it }
     }
 
     private fun normaliseBitrate(raw: Int): Int = when {
@@ -305,7 +345,9 @@ object Sources {
                     .maxByOrNull { if (it.isAvc) 1 else 0 }
                     ?: return@forEach
                 val audio = muxable
-                val size = listOfNotNull(stream.sizeBytes, audio?.sizeBytes).sum().takeIf { it > 0 }
+                // Without the video's own size there is no total: audio alone would
+                // read as the size of the video and be wrong by a factor of ten.
+                val size = stream.sizeBytes?.let { videoBytes -> videoBytes + (audio?.sizeBytes ?: 0L) }
                 out.add(
                     Option(
                         label = "${height}p",
@@ -313,6 +355,7 @@ object Sources {
                             append(if (stream.isAvc) "mp4 · H.264" else "mp4 · ${stream.codec.ifBlank { "other" }}")
                             if (audio == null) append(" · audio may not join") else if (!audio.isAac) append(" · audio mp3")
                             if (size != null) append(" · about ").append(Media.humanSize(size))
+                            else append(" · size unknown")
                         },
                         selector = "v:$height",
                         video = true,
@@ -519,18 +562,42 @@ object Sources {
     fun findTrack(artist: String, title: String): TrackMatch? {
         val query = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
         var best: TrackMatch? = null
+        val trace = StringBuilder()
         for (source in trackSources) {
-            val results = runCatching { searchSource(source, query) }.getOrDefault(emptyList())
+            val results = try {
+                searchSource(source, query)
+            } catch (t: Throwable) {
+                // A search that fails is not the same as a search that found nothing,
+                // and the row has to say which one happened.
+                trace.append(source).append(": ").append(t.message?.take(50) ?: "search failed").append("; ")
+                continue
+            }
             val scored = results.map { (url, name, uploader) ->
                 TrackMatch(url, name, source, trackScore(artist, title, "$name $uploader"))
             }
-            val top = scored.maxByOrNull { it.score } ?: continue
-            if (best == null || top.score > best.score) best = top
-            if (top.score >= thresholdFor(source)) return top
+            val top = scored.maxByOrNull { it.score }
+            trace.append(source).append(": ").append(results.size).append(" found")
+            if (top != null) {
+                trace.append(", best ").append("%.2f".format(top.score))
+                trace.append(" '").append(top.title.take(34)).append("'")
+            }
+            trace.append("; ")
+            if (top != null) {
+                if (best == null || top.score > best.score) best = top
+                if (top.score >= thresholdFor(source)) {
+                    lastTrackTrace = trace.toString().trimEnd(';', ' ')
+                    return top
+                }
+            }
         }
+        lastTrackTrace = trace.toString().trimEnd(';', ' ')
         // A weaker hit still beats nothing, as long as it names the artist.
         return best?.takeIf { it.score >= 0.4 }
     }
+
+    /** What each source returned on the last lookup, for the row and the log. */
+    @Volatile
+    var lastTrackTrace: String = ""
 
     private fun thresholdFor(source: String): Double = when (source) {
         "SoundCloud" -> 0.55
@@ -538,7 +605,7 @@ object Sources {
         else -> 0.5
     }
 
-    private fun trackScore(artist: String, title: String, candidate: String): Double {
+    internal fun trackScore(artist: String, title: String, candidate: String): Double {
         val text = candidate.lowercase()
         val titleWords = words(title)
         val artistWords = words(artist)
@@ -550,6 +617,15 @@ object Sources {
         }
         if (text.contains("topic") || text.contains("vevo") || text.contains("official")) score += 0.15
         if (artist.isNotBlank() && text.contains(artist.lowercase())) score += 0.1
+        // The track asked for, by that artist, is a match. It must never be thrown
+        // away because a cover happened to score a little higher on word overlap.
+        if (artistWords.isNotEmpty() &&
+            titleWords.all { it in text } &&
+            artistWords.all { it in text } &&
+            badVersionPenalty(title, candidate) == 0.0
+        ) {
+            score = maxOf(score, 0.7)
+        }
         score -= badVersionPenalty(title, candidate)
         return score.coerceIn(0.0, 1.5)
     }
