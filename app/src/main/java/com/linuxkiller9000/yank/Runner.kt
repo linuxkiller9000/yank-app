@@ -30,6 +30,10 @@ object Runner {
                 // screen is never waiting on Python.
                 YtDlp.ensureReady(context.applicationContext)
                 YankApp.engineVersion = YtDlp.describe()
+                // Files written before the filename fix keep their escaped names, which is
+                // what broke the gallery's index for him. The media is fine; only the name
+                // changes, and only in our own folders.
+                runCatching { Media.repairNames(context.applicationContext) }
             }.apply { name = "yank-engine"; start() }
         } catch (t: Throwable) {
             started = false

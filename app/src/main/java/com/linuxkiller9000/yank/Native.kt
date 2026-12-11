@@ -342,13 +342,53 @@ object Native {
         return map
     }
 
-    private fun safeName(title: String): String {
-        val cleaned = title
+    /**
+     * A title turned into a filename a person can read in their gallery.
+     *
+     * Titles arrive HTML-escaped, sometimes twice over, and captions are full of
+     * invisible formatting characters: right-to-left marks, zero-width joiners, emoji
+     * variation selectors. Left in, they become a filename like "&amp;#x200e;...&amp;quot;".
+     * So the entities are decoded, the invisible characters dropped, the illegal ones
+     * replaced, and the whole thing capped.
+     */
+    internal fun safeName(title: String): String {
+        val decoded = decodeEntities(title)
+        val visible = decoded.filterNot { it.isInvisible() }
+        val cleaned = visible
             .replace(Regex("""[\\/:*?"<>|\n\r\t]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
             .trim('.')
-        val trimmed = if (cleaned.length > 90) cleaned.take(90).trim() else cleaned
+        val trimmed = if (cleaned.length > 90) cleaned.take(90).trim().trim('.') else cleaned
         return trimmed.ifBlank { "Yank download" }
+    }
+
+    /** "&amp;#x200e;" twice over becomes the character it was meant to be. */
+    internal fun decodeEntities(text: String): String {
+        var current = text
+        repeat(3) {
+            val next = current
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace(Regex("""&#x([0-9a-fA-F]{1,6});""")) { match ->
+                    runCatching { String(Character.toChars(match.groupValues[1].toInt(16))) }.getOrDefault("")
+                }
+                .replace(Regex("""&#(\d{1,7});""")) { match ->
+                    runCatching { String(Character.toChars(match.groupValues[1].toInt())) }.getOrDefault("")
+                }
+            if (next == current) return current
+            current = next
+        }
+        return current
+    }
+
+    /** Formatting characters that take space in a filename and show nothing. */
+    private fun Char.isInvisible(): Boolean {
+        val code = code
+        return code in 0x200B..0x200F || code in 0x202A..0x202E || code in 0x2060..0x2069 ||
+            code == 0xFE0E || code == 0xFE0F || code == 0x200D || code == 0xFEFF || code < 0x20
     }
 }

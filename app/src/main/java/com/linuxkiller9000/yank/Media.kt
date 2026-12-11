@@ -84,7 +84,64 @@ object Media {
      */
     data class Inspection(val ok: Boolean, val reason: String, val durationMs: Long, val width: Int, val height: Int)
 
+    /**
+     * The container's own arithmetic, checked against the file's length.
+     *
+     * A player reads the index and then the media; if the file stops before the end of a
+     * section it announces, the picture shows and then stalls, which looks like a
+     * download that worked. This walks the top-level boxes and says exactly where the
+     * file ran out, so a truncated download is a failure with a reason instead of a file
+     * in the gallery that will not play.
+     */
+    fun containerProblem(file: File): String? {
+        val length = file.length()
+        if (length <= 0L) return "The file is empty."
+        return try {
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                var offset = 0L
+                var boxes = 0
+                while (offset + 8 <= length) {
+                    raf.seek(offset)
+                    val header = ByteArray(8)
+                    raf.readFully(header)
+                    val type = String(header, 4, 4, Charsets.ISO_8859_1)
+                    if (type.any { it.code < 0x20 || it.code > 0x7E }) {
+                        return "The download is not a media file at all (it starts with \"${type.take(4)}\")."
+                    }
+                    var size = ((header[0].toLong() and 0xFF) shl 24) or
+                        ((header[1].toLong() and 0xFF) shl 16) or
+                        ((header[2].toLong() and 0xFF) shl 8) or
+                        (header[3].toLong() and 0xFF)
+                    var headerSize = 8L
+                    if (size == 1L) {
+                        val big = ByteArray(8)
+                        raf.readFully(big)
+                        size = 0L
+                        for (byte in big) size = (size shl 8) or (byte.toLong() and 0xFF)
+                        headerSize = 16L
+                    } else if (size == 0L) {
+                        // "To the end of the file" is legal for the last box.
+                        size = length - offset
+                    }
+                    if (size < headerSize) return "The file's structure is broken at byte $offset."
+                    if (offset + size > length) {
+                        return "The file stops early: $length bytes, but its '$type' section runs to ${offset + size}."
+                    }
+                    offset += size
+                    boxes++
+                }
+                if (boxes == 0) return "The file has no readable structure."
+                null
+            }
+        } catch (t: Throwable) {
+            "The file could not be read back: ${t.message ?: "unknown error"}."
+        }
+    }
+
     fun inspect(file: File, wantVideo: Boolean): Inspection {
+        containerProblem(file)?.let { problem ->
+            return Inspection(false, problem, 0L, 0, 0)
+        }
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
@@ -114,6 +171,45 @@ object Media {
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    /**
+     * Renames files this app already wrote with an escaped or mark-ridden title.
+     *
+     * Only our own folders are touched, only files whose names carry the escape patterns
+     * or the invisible characters, and only the name changes: the media is fine. A file
+     * whose new name equals the old one is left alone.
+     */
+    fun repairNames(context: Context): Int {
+        val resolver = context.contentResolver
+        val folders = listOf("Movies/Yank", "Music/Yank", "Download/Yank")
+        var renamed = 0
+        folders.forEach { folder ->
+            val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH)
+            val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            val args = arrayOf("$folder%")
+            val cursor = runCatching { resolver.query(collection, projection, selection, args, null) }.getOrNull() ?: return@forEach
+            cursor.use { rows ->
+                val idColumn = rows.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameColumn = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                while (rows.moveToNext()) {
+                    val id = rows.getLong(idColumn)
+                    val name = rows.getString(nameColumn) ?: continue
+                    val looksBroken = name.contains("&amp;") || name.contains("&#") ||
+                        name.any { it.code in 0x200B..0x200F || it.code in 0x202A..0x202E || it.code == 0x200D || it.code == 0xFE0F }
+                    if (!looksBroken) continue
+                    val ext = name.substringAfterLast('.', "")
+                    val stem = if (ext.isBlank()) name else name.dropLast(ext.length + 1)
+                    val fixed = Native.safeName(stem) + if (ext.isBlank()) "" else "." + ext
+                    if (fixed == name) continue
+                    val uri = android.content.ContentUris.withAppendedId(collection, id)
+                    val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, fixed) }
+                    if (runCatching { resolver.update(uri, values, null, null) }.getOrDefault(0) > 0) renamed++
+                }
+            }
+        }
+        return renamed
     }
 
     fun mimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
