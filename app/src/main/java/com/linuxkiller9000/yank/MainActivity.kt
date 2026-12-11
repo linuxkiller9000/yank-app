@@ -500,7 +500,7 @@ class MainActivity : AppCompatActivity() {
             "${entry.name} · $state\n${entry.note}"
         }
         AlertDialog.Builder(this)
-            .setTitle("Tested on 10 Dec, yt-dlp 2025.11.12")
+            .setTitle("What Yank reads today")
             .setMessage(body)
             .setPositiveButton("Close", null)
             .show()
@@ -611,13 +611,13 @@ class MainActivity : AppCompatActivity() {
             engineStatus.text = when {
                 state.phase == EngineUpdater.Phase.CHECKING -> "Checking the engine…"
                 state.text.isNotBlank() && state.phase != EngineUpdater.Phase.IDLE -> state.text
-                current.isNotBlank() -> "yt-dlp $current. Updates itself on launch."
-                else -> "yt-dlp version not readable yet."
+                current.isNotBlank() -> "Built-in extractor $current. It updates with the app."
+                else -> "The extractor is built in. Its version is not readable."
             }
         }
         renderEngineStatus()
         dialog.findViewById<View>(R.id.update_engine_row).setOnClickListener {
-            engineStatus.text = "Updating yt-dlp…"
+            engineStatus.text = "Checking the engine…"
             EngineUpdater.run(this, prefs)
             EngineUpdater.listeners.add(object : () -> Unit {
                 override fun invoke() {

@@ -42,8 +42,8 @@
     <string name="open">Open</string>
     <string name="retry">Retry</string>
     <string name="remove">Remove</string>
-    <string name="update_engine">Update the download engine</string>
-    <string name="update_engine_sub">yt-dlp is what talks to YouTube. Updating it fixes most broken downloads.</string>
+    <string name="update_engine">Download engine</string>
+    <string name="update_engine_sub">The extractor is built into the app, so it moves forward whenever the app updates.</string>
     <string name="cancel_download">Cancel</string>
     <string name="channel_name">Downloads</string>
     <string name="reading_link">Reading the link…</string>

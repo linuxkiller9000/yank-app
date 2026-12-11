@@ -1,10 +1,14 @@
 package com.linuxkiller9000.yank
 
 /**
- * What Yank accepts, what was actually tested, and what a site needs before it
- * will hand over a file. Every line here was produced by running the bundled
- * yt-dlp (2025.11.12) against a real public link on 10 December 2025, not copied
- * from yt-dlp's supported-site list.
+ * What this build actually reads, and what a site needs before it hands over a file.
+ *
+ * Every line describes the code that ships today: YouTube and SoundCloud through the
+ * built-in extractor, TikTok, X, Instagram and Facebook through Yank's own readers,
+ * and Spotify links matched to the same track on YouTube Music. This list used to be
+ * written from what a bundled yt-dlp could do, which stopped being true when the
+ * extractors became native; a site list that promises more than the app can do is
+ * worse than a short one.
  */
 object Sites {
 
@@ -22,55 +26,49 @@ object Sites {
             "YouTube",
             listOf("youtube.com", "youtu.be", "m.youtube.com"),
             State.WORKS,
-            "Works. Our test machine hit YouTube's bot check, which is an IP reputation thing; on a phone it normally downloads, and a cookies file settles it if not."
+            "Works with the built-in extractor. If YouTube asks for a bot check, that is the network rather than the app; signing in under Preferences settles it."
         ),
         Entry(
             "SoundCloud",
             listOf("soundcloud.com", "on.soundcloud.com"),
             State.WORKS,
-            "Tested with a real track: downloaded the audio with no login."
+            "Checked against a real track: the audio came down with no login."
         ),
         Entry(
-            "Facebook",
-            listOf("facebook.com", "fb.watch", "m.facebook.com"),
+            "Spotify",
+            listOf("open.spotify.com", "spotify.com", "spotify.link"),
             State.WORKS,
-            "Tested with a public video: worked with no login. Private or friends-only posts need cookies."
-        ),
-        Entry(
-            "Instagram",
-            listOf("instagram.com"),
-            State.NEEDS_LOGIN,
-            "Tested: Instagram answered with login/rate-limit required. Sign in under Preferences and it downloads."
+            "A Spotify link is matched to the same track on YouTube Music and saved from there. No Spotify account is used, and a wrong match is possible on unusual releases."
         ),
         Entry(
             "TikTok",
             listOf("tiktok.com", "vm.tiktok.com"),
             State.UNVERIFIED,
-            "Tested: our test network was blocked by TikTok for the post we tried. The extractor loaded; we could not confirm a download from here."
+            "Yank's own reader. A public post needs no login. Not confirmed on a phone yet: the file server refused the transfer on the last report, and the fix for that is in this build."
+        ),
+        Entry(
+            "Instagram",
+            listOf("instagram.com"),
+            State.NEEDS_LOGIN,
+            "Yank's own reader. Public posts are read without a login; a private post needs a sign-in under Preferences."
+        ),
+        Entry(
+            "Facebook",
+            listOf("facebook.com", "fb.watch", "m.facebook.com"),
+            State.NEEDS_LOGIN,
+            "Yank's own reader. Public videos are read through Facebook's public player; friends-only posts need a sign-in under Preferences."
         ),
         Entry(
             "X (Twitter)",
             listOf("x.com", "twitter.com"),
             State.UNVERIFIED,
-            "Tested: the extractor loaded but our sample post was gone. Not confirmed either way yet."
+            "Yank's own reader, through X's public post data. Not confirmed on a phone yet."
         ),
         Entry(
-            "Vimeo",
-            listOf("vimeo.com"),
-            State.NEEDS_LOGIN,
-            "Tested: Vimeo's web client now wants a signed-in session. Sign in under Preferences."
-        ),
-        Entry(
-            "Reddit",
-            listOf("reddit.com", "redd.it"),
-            State.NEEDS_LOGIN,
-            "Tested: Reddit requires an account for its API. Sign in under Preferences."
-        ),
-        Entry(
-            "Everything else yt-dlp supports",
+            "Anything else",
             emptyList(),
             State.UNVERIFIED,
-            "Yank hands the link to yt-dlp, so thousands of sites work, but only the ones above were tested. If one fails, Yank names the reason instead of failing silently."
+            "Not read yet. Yank names the reason instead of failing silently, and nothing is sent to a service that is not listed here."
         )
     )
 

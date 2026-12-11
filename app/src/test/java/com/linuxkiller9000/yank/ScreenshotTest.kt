@@ -111,6 +111,14 @@ class ScreenshotTest {
     }
 
     @Test
+    fun settingsShowsAboutRow() {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+        val activity = launch()
+        val inflated = activity.layoutInflater.inflate(R.layout.dialog_settings, null, false)
+        capture(inflated, "settings_about_row")
+    }
+
+    @Test
     fun historyLight() {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
         val activity = launch()
