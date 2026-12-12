@@ -2,66 +2,70 @@ package com.linuxkiller9000.yank
 
 import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
-import androidx.recyclerview.widget.RecyclerView
 
-class QueueAdapter : RecyclerView.Adapter<QueueAdapter.Holder>() {
+/**
+ * The Activity list: one row for every download in this session, all of them, always.
+ *
+ * This used to be a RecyclerView sitting inside the page's ScrollView, and that is what
+ * produced "5 ITEMS" above a single visible row: a wrapping list inside a scrolling parent
+ * measures itself once, keeps that height, and quietly clips everything after it. A plain
+ * vertical container grows with its rows and cannot do that. The list still clears when the
+ * app closes, because the session lives in memory only; History is the part that persists.
+ */
+object QueueRows {
 
-    private var items: List<Engine.Item> = emptyList()
-
-    var onClick: ((Engine.Item) -> Unit)? = null
-    var onFix: ((Engine.Item) -> Unit)? = null
-
-    fun submit(list: List<Engine.Item>) {
-        items = list
-        notifyDataSetChanged()
+    fun render(
+        container: LinearLayout,
+        items: List<Engine.Item>,
+        onClick: (Engine.Item) -> Unit,
+        onFix: (Engine.Item) -> Unit
+    ) {
+        container.removeAllViews()
+        items.forEach { item ->
+            val row = LayoutInflater.from(container.context)
+                .inflate(R.layout.item_download, container, false)
+            bind(row, item, onClick, onFix)
+            container.addView(row)
+        }
     }
 
-    class Holder(view: View) : RecyclerView.ViewHolder(view) {
+    /** One row: icon, title, the latest thing it said, a state pill and its own next step. */
+    fun bind(view: View, item: Engine.Item, onClick: (Engine.Item) -> Unit, onFix: (Engine.Item) -> Unit) {
         val icon: ImageView = view.findViewById(R.id.item_icon)
         val title: TextView = view.findViewById(R.id.item_title)
         val detail: TextView = view.findViewById(R.id.item_detail)
         val badge: TextView = view.findViewById(R.id.item_badge)
         val action: TextView = view.findViewById(R.id.item_action)
-    }
+        val context = view.context
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
-        Holder(LayoutInflater.from(parent.context).inflate(R.layout.item_download, parent, false))
-
-    override fun getItemCount(): Int = items.size
-
-    override fun onBindViewHolder(holder: Holder, position: Int) {
-        val item = items[position]
-        holder.itemView.setOnClickListener { onClick?.invoke(item) }
-        val context = holder.itemView.context
-        holder.icon.setImageResource(
-            if (item.mode == Engine.Mode.VIDEO) R.drawable.ic_film else R.drawable.ic_music
-        )
-        holder.title.text = item.title
-        holder.detail.text = item.detail
+        view.setOnClickListener { onClick(item) }
+        icon.setImageResource(if (item.mode == Engine.Mode.VIDEO) R.drawable.ic_film else R.drawable.ic_music)
+        title.text = item.title
+        detail.text = item.detail
         when (item.status) {
             Engine.Status.QUEUED -> {
-                holder.badge.setText(R.string.nav_queue)
-                holder.badge.setBackgroundResource(R.drawable.bg_pill_neutral)
-                holder.badge.setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                badge.setText(R.string.nav_queue)
+                badge.setBackgroundResource(R.drawable.bg_pill_neutral)
+                badge.setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
             }
             Engine.Status.WORKING -> {
-                holder.badge.text = "Working"
-                holder.badge.setBackgroundResource(R.drawable.bg_pill_accent)
-                holder.badge.setTextColor(ContextCompat.getColor(context, R.color.accent))
+                badge.text = "Working"
+                badge.setBackgroundResource(R.drawable.bg_pill_accent)
+                badge.setTextColor(ContextCompat.getColor(context, R.color.accent))
             }
             Engine.Status.SAVED -> {
-                holder.badge.text = "Saved"
-                holder.badge.setBackgroundResource(R.drawable.bg_pill_success)
-                holder.badge.setTextColor(ContextCompat.getColor(context, R.color.success))
+                badge.text = "Saved"
+                badge.setBackgroundResource(R.drawable.bg_pill_success)
+                badge.setTextColor(ContextCompat.getColor(context, R.color.success))
             }
             Engine.Status.FAILED -> {
-                holder.badge.text = "Failed"
-                holder.badge.setBackgroundResource(R.drawable.bg_pill_warning)
-                holder.badge.setTextColor(ContextCompat.getColor(context, R.color.warning))
+                badge.text = "Failed"
+                badge.setBackgroundResource(R.drawable.bg_pill_warning)
+                badge.setTextColor(ContextCompat.getColor(context, R.color.warning))
             }
         }
         val label = when (item.fix) {
@@ -70,8 +74,8 @@ class QueueAdapter : RecyclerView.Adapter<QueueAdapter.Holder>() {
             Sites.Fix.RETRY -> "Retry"
             Sites.Fix.NONE -> ""
         }
-        holder.action.text = label
-        holder.action.visibility = if (label.isEmpty()) View.GONE else View.VISIBLE
-        holder.action.setOnClickListener { onFix?.invoke(item) }
+        action.text = label
+        action.visibility = if (label.isEmpty()) View.GONE else View.VISIBLE
+        action.setOnClickListener { onFix(item) }
     }
 }

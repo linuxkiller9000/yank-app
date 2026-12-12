@@ -34,7 +34,7 @@ import androidx.recyclerview.widget.RecyclerView
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
-    private val queueAdapter = QueueAdapter()
+    private lateinit var queueList: LinearLayout
     private val historyAdapter = HistoryAdapter({ openEntry(it) }, { copyHistory(it) })
 
     private var pendingClipboard: String? = null
@@ -140,11 +140,7 @@ class MainActivity : AppCompatActivity() {
         navHistoryLabel = findViewById(R.id.nav_history_label)
         themeToggle = findViewById(R.id.theme_toggle)
 
-        val queueList: RecyclerView = findViewById(R.id.queue_list)
-        queueList.layoutManager = LinearLayoutManager(this)
-        queueList.adapter = queueAdapter
-        queueAdapter.onClick = { item -> showItemDetails(item) }
-        queueAdapter.onFix = { item -> fixItem(item) }
+        queueList = findViewById(R.id.queue_list)
 
         val historyList: RecyclerView = findViewById(R.id.history_list)
         historyList.layoutManager = LinearLayoutManager(this)
@@ -221,7 +217,7 @@ class MainActivity : AppCompatActivity() {
         // Newest first: the thing he just started is the thing he needs to see, and a
         // failure at the top is a log he can reach.
         val queue = Engine.snapshot().asReversed()
-        queueAdapter.submit(queue)
+        QueueRows.render(queueList, queue, { item -> showItemDetails(item) }, { item -> fixItem(item) })
         val saved = queue.count { it.status == Engine.Status.SAVED }
         val failed = queue.count { it.status == Engine.Status.FAILED }
         itemCount.text = if (queue.size == 1) "1 ITEM" else "${queue.size} ITEMS"
