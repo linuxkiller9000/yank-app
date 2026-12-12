@@ -18,6 +18,7 @@ object Runner {
 
     fun init(context: Context) {
         Sources.cookieFor = { url -> Cookies.headerFor(context, url) }
+        Sources.appContext = context.applicationContext
         try {
             Sources.init()
             started = true

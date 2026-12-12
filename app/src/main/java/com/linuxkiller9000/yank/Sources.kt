@@ -131,6 +131,10 @@ object Sources {
     @Volatile
     var cookieFor: ((String) -> String?)? = null
 
+    /** Supplied by the app: the context the engine needs to run a search. */
+    @Volatile
+    var appContext: android.content.Context? = null
+
     @Volatile
     private var started = false
 
@@ -712,7 +716,27 @@ object Sources {
     /** The services a track is looked for on, in the order they are tried. */
     internal val trackSources = listOf("SoundCloud", "YouTube", "YouTube Music")
 
-    private fun searchSource(source: String, query: String, limit: Int = 8): List<Triple<String, String, String>> =
+    /**
+     * One track lookup's search.
+     *
+     * Android 13 and up keep the native extractor's own search, which is the path this
+     * app has always used. Below 13 that search calls URLEncoder.encode(String, Charset),
+     * a method Android only added in 13, so it throws NoSuchMethodError before it reaches
+     * the network and every source fails the same way. Those phones get the engine's
+     * search instead, which has no such dependency. If the native path fails anyway, the
+     * engine is the fallback rather than a failure.
+     */
+    private fun searchSource(source: String, query: String, limit: Int = 8): List<Triple<String, String, String>> {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val native = runCatching { nativeSearch(source, query, limit) }.getOrNull()
+            if (native != null && native.isNotEmpty()) return native
+        }
+        val context = appContext ?: throw NotAvailable("The engine is not attached yet.")
+        return YtDlp.search(context, source, query, limit)
+    }
+
+    /** The extractor's own search, kept for the phones that can run it. */
+    private fun nativeSearch(source: String, query: String, limit: Int = 8): List<Triple<String, String, String>> =
         when (source) {
             "YouTube Music" -> searchYouTubeMusic(query, limit)
             else -> searchService(source, query, limit)

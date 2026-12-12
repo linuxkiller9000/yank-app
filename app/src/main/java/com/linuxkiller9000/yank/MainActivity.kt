@@ -1031,9 +1031,29 @@ class MainActivity : AppCompatActivity() {
             if (entry.log.isNotBlank()) append('\n').append(entry.log)
             append('\n').append(entry.uri)
         }
-        val clipboard = getSystemService(ClipboardManager::class.java)
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Yank log", body))
-        toast("Details copied.")
+        // The log is the evidence, and removing a row is the only way history loses one,
+        // so both live behind the same button rather than a long press nobody finds.
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(entry.title.ifBlank { "Saved file" })
+            .setMessage(body)
+            .setPositiveButton("Copy log", null)
+            .setNeutralButton("Remove from history", null)
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val clipboard = getSystemService(ClipboardManager::class.java)
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Yank log", body))
+                toast("Log copied.")
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                prefs.removeHistory(entry)
+                dialog.dismiss()
+                refresh()
+                toast("Removed from history. The file itself is untouched.")
+            }
+        }
+        dialog.show()
     }
 
     private fun openEntry(entry: HistoryEntry) {

@@ -262,6 +262,58 @@ object YtDlp {
      * file written. The caller takes a format's url and http_headers from it and
      * hands them to the existing transfer.
      */
+    /**
+     * A search, run by the engine itself: ytsearch for YouTube, scsearch for SoundCloud.
+     *
+     * The native extractor's search path calls URLEncoder.encode(String, Charset), which
+     * only exists from Android 13, so on his phone every search threw NoSuchMethodError
+     * before it reached the network. The engine has no such problem, and it is already
+     * here, so searching goes through it and the native extractor keeps doing what it is
+     * good at: reading a page it was given.
+     */
+    fun search(context: Context, source: String, query: String, limit: Int = 8): List<Triple<String, String, String>> {
+        val prefix = when (source) {
+            "SoundCloud" -> "scsearch"
+            "YouTube Music" -> "ytsearch"
+            else -> "ytsearch"
+        }
+        val request = YoutubeDLRequest("$prefix$limit:$query")
+            .addOption("--flat-playlist")
+            .addOption("--dump-single-json")
+            .addOption("--no-warnings")
+            .addOption("--no-progress")
+            .addOption("--socket-timeout", "15")
+        val dump = try {
+            requireReady(context)
+            YoutubeDL.execute(request).out
+        } catch (t: Throwable) {
+            throw NotAvailable((t.message ?: "the engine could not search").take(200))
+        }
+        return searchResultsFrom(dump)
+    }
+
+    /** The engine's flat search JSON as (url, title, uploader). Pure, so it can be tested. */
+    internal fun searchResultsFrom(dump: String): List<Triple<String, String, String>> {
+        val json = runCatching { JSONObject(dump) }.getOrNull() ?: return emptyList()
+        val entries = json.optJSONArray("entries") ?: return emptyList()
+        val out = mutableListOf<Triple<String, String, String>>()
+        for (i in 0 until entries.length()) {
+            val entry = entries.optJSONObject(i) ?: continue
+            val raw = entry.optString("url").ifBlank { entry.optString("webpage_url") }
+            val id = entry.optString("id")
+            val url = when {
+                raw.startsWith("http") -> raw
+                id.isNotBlank() -> "https://www.youtube.com/watch?v=$id"
+                else -> continue
+            }
+            val title = entry.optString("title").ifBlank { entry.optString("name") }
+            val uploader = entry.optString("uploader").ifBlank { entry.optString("channel") }
+                .ifBlank { entry.optString("uploader_id") }
+            out.add(Triple(url, title, uploader))
+        }
+        return out
+    }
+
     fun extract(context: Context, url: String): String {
         requireReady(context)
         val request = YoutubeDLRequest(url)

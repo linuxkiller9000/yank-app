@@ -139,6 +139,33 @@ class Prefs(context: Context) {
         sp.edit().putString("history", array.toString()).apply()
     }
 
+    /**
+     * Remove one saved row. History only ever loses an item because someone asked for
+     * it: nothing here expires or is trimmed away behind his back.
+     */
+    fun removeHistory(entry: HistoryEntry) {
+        val list = history()
+        val at = list.indexOfFirst { it.uri == entry.uri && it.title == entry.title && it.whenText == entry.whenText }
+        if (at < 0) return
+        list.removeAt(at)
+        val array = JSONArray()
+        list.forEach {
+            array.put(
+                JSONObject().apply {
+                    put("title", it.title)
+                    put("uri", it.uri)
+                    put("mime", it.mime)
+                    put("when", it.whenText)
+                    put("size", it.sizeText)
+                    put("video", it.video)
+                    put("detail", it.detail)
+                    put("log", it.log)
+                }
+            )
+        }
+        sp.edit().putString("history", array.toString()).apply()
+    }
+
     fun clearHistory() = sp.edit().putString("history", "[]").apply()
 }
 

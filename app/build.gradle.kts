@@ -11,8 +11,8 @@ android {
         applicationId = "com.linuxkiller9000.yank"
         minSdk = 29
         targetSdk = 34
-        versionCode = 43
-        versionName = "0.5.21"
+        versionCode = 44
+        versionName = "0.5.22"
     }
 
     splits {
@@ -67,6 +67,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+
+    // This class of bug only shows up on a device older than the one it was built on:
+    // a call added after minSdk links fine and dies at runtime with NoSuchMethodError.
+    // Lint's NewApi check is the only thing that catches it before it ships, so it is
+    // the one check the build fails on.
+    lint {
+        checkOnly += setOf("NewApi")
+        abortOnError = true
+    }
 
     packaging {
         jniLibs {
