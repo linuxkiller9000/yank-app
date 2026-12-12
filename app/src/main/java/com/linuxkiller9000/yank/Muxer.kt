@@ -59,37 +59,26 @@ object Muxer {
             if (rotation != 0) container.setOrientationHint(rotation)
             container.start()
 
-            val buffer = ByteBuffer.allocateDirect(4 * 1024 * 1024)
-            val info = MediaCodec.BufferInfo()
+            // One buffer per track. Two extractors sharing one buffer is how a joined
+            // file ends up with its tracks cross-contaminated: reading the next audio
+            // sample overwrites the video sample that has not been written yet, so the
+            // container is valid, the frame counts are right, and every sample holds the
+            // other track's bytes. MediaMuxer copies from the buffer, so the damage is
+            // silent until a decoder tries to read it.
+            val videoPiece = Piece(videoExtractor)
+            val audioPiece = Piece(audioExtractor)
+            val writeInfo = MediaCodec.BufferInfo()
 
-            var videoDone = !readSample(videoExtractor, buffer, info)
-            var audioDone = !readSample(audioExtractor, buffer, info)
-            var videoTime = if (videoDone) Long.MAX_VALUE else info.presentationTimeUs
-            var videoSize = if (videoDone) 0 else info.size
-            var videoFlags = if (videoDone) 0 else info.flags
-            var audioTime = if (audioDone) Long.MAX_VALUE else info.presentationTimeUs
-            var audioSize = if (audioDone) 0 else info.size
-            var audioFlags = if (audioDone) 0 else info.flags
+            videoPiece.next()
+            audioPiece.next()
 
-            while (!videoDone || !audioDone) {
-                val useVideo = !videoDone && (audioDone || videoTime <= audioTime)
-                if (useVideo) {
-                    info.set(0, videoSize, videoTime, videoFlags)
-                    container.writeSampleData(videoOut, buffer, info)
-                    videoExtractor.advance()
-                    videoDone = !readSample(videoExtractor, buffer, info)
-                    videoTime = if (videoDone) Long.MAX_VALUE else info.presentationTimeUs
-                    videoSize = if (videoDone) 0 else info.size
-                    videoFlags = if (videoDone) 0 else info.flags
-                } else {
-                    info.set(0, audioSize, audioTime, audioFlags)
-                    container.writeSampleData(audioOut, buffer, info)
-                    audioExtractor.advance()
-                    audioDone = !readSample(audioExtractor, buffer, info)
-                    audioTime = if (audioDone) Long.MAX_VALUE else info.presentationTimeUs
-                    audioSize = if (audioDone) 0 else info.size
-                    audioFlags = if (audioDone) 0 else info.flags
-                }
+            while (!videoPiece.done || !audioPiece.done) {
+                val useVideo = !videoPiece.done && (audioPiece.done || videoPiece.timeUs <= audioPiece.timeUs)
+                val piece = if (useVideo) videoPiece else audioPiece
+                writeInfo.set(0, piece.size, piece.timeUs, piece.flags)
+                container.writeSampleData(if (useVideo) videoOut else audioOut, piece.buffer, writeInfo)
+                piece.extractor.advance()
+                piece.next()
             }
 
             container.stop()
@@ -161,6 +150,41 @@ object Muxer {
         } finally {
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
+        }
+    }
+
+    /**
+     * One track's own reader: its own buffer, its own timing, its own cursor.
+     *
+     * Keeping the buffer here is the point. A buffer shared between two tracks gets
+     * overwritten by whichever track read last, and the file still looks whole.
+     */
+    private class Piece(val extractor: MediaExtractor) {
+        val buffer: ByteBuffer = ByteBuffer.allocateDirect(4 * 1024 * 1024)
+        private val info = MediaCodec.BufferInfo()
+        var done = false
+            private set
+        var timeUs = Long.MAX_VALUE
+            private set
+        var size = 0
+            private set
+        var flags = 0
+            private set
+
+        fun next() {
+            val read = extractor.readSampleData(buffer, 0)
+            if (read < 0) {
+                done = true
+                timeUs = Long.MAX_VALUE
+                size = 0
+                flags = 0
+                return
+            }
+            done = false
+            info.set(0, read, extractor.sampleTime, extractor.sampleFlags)
+            timeUs = info.presentationTimeUs
+            size = info.size
+            flags = info.flags
         }
     }
 

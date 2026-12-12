@@ -11,8 +11,8 @@ android {
         applicationId = "com.linuxkiller9000.yank"
         minSdk = 29
         targetSdk = 34
-        versionCode = 41
-        versionName = "0.5.19"
+        versionCode = 42
+        versionName = "0.5.20"
     }
 
     splits {
