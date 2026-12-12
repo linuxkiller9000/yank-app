@@ -25,6 +25,7 @@ class HistoryAdapter(
         val title: TextView = view.findViewById(R.id.item_title)
         val detail: TextView = view.findViewById(R.id.item_detail)
         val open: TextView = view.findViewById(R.id.item_open)
+        val log: TextView = view.findViewById(R.id.item_log)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
@@ -42,6 +43,7 @@ class HistoryAdapter(
             .filter { it.isNotBlank() }
             .joinToString("  ·  ")
         holder.open.setOnClickListener { onOpen(entry) }
+        holder.log.setOnClickListener { onLog(entry) }
         holder.itemView.setOnClickListener { onOpen(entry) }
         // A finished download that came out wrong is the case where the evidence
         // matters most, so the log is reachable from a saved row, not only a failed one.

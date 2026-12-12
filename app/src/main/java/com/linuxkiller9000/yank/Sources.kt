@@ -748,7 +748,12 @@ object Sources {
             val results = try {
                 searchSource(source, query)
             } catch (t: Throwable) {
-                trace.append(shortName(source)).append(" ").append(t.message?.take(90) ?: "failed").append(", ")
+                // The kind of failure is part of the evidence: a NoSuchMethodError and a
+                // ParsingException mean completely different things, and the message alone
+                // does not always say which one it was.
+                trace.append(shortName(source)).append(' ')
+                    .append(t.javaClass.simpleName).append(": ")
+                    .append(t.message?.take(70) ?: "failed").append(", ")
                 continue
             }
             val scored = results.map { (url, name, uploader) ->

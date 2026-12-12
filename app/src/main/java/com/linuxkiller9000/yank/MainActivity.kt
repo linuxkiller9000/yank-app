@@ -1027,6 +1027,7 @@ class MainActivity : AppCompatActivity() {
             append("saved ").append(entry.whenText).append(" · ").append(entry.sizeText)
             append('\n').append(entry.mime)
             if (entry.detail.isNotBlank()) append('\n').append(entry.detail)
+            else append("\n(saved before this build, so it has no engine line)")
             if (entry.log.isNotBlank()) append('\n').append(entry.log)
             append('\n').append(entry.uri)
         }
