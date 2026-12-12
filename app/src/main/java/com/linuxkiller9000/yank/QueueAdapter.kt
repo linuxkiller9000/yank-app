@@ -22,19 +22,26 @@ object QueueRows {
         container: LinearLayout,
         items: List<Engine.Item>,
         onClick: (Engine.Item) -> Unit,
-        onFix: (Engine.Item) -> Unit
+        onFix: (Engine.Item) -> Unit,
+        onStop: (Engine.Item) -> Unit = {}
     ) {
         container.removeAllViews()
         items.forEach { item ->
             val row = LayoutInflater.from(container.context)
                 .inflate(R.layout.item_download, container, false)
-            bind(row, item, onClick, onFix)
+            bind(row, item, onClick, onFix, onStop)
             container.addView(row)
         }
     }
 
     /** One row: icon, title, the latest thing it said, a state pill and its own next step. */
-    fun bind(view: View, item: Engine.Item, onClick: (Engine.Item) -> Unit, onFix: (Engine.Item) -> Unit) {
+    fun bind(
+        view: View,
+        item: Engine.Item,
+        onClick: (Engine.Item) -> Unit,
+        onFix: (Engine.Item) -> Unit,
+        onStop: (Engine.Item) -> Unit = {}
+    ) {
         val icon: ImageView = view.findViewById(R.id.item_icon)
         val title: TextView = view.findViewById(R.id.item_title)
         val detail: TextView = view.findViewById(R.id.item_detail)
@@ -68,14 +75,18 @@ object QueueRows {
                 badge.setTextColor(ContextCompat.getColor(context, R.color.warning))
             }
         }
-        val label = when (item.fix) {
-            Sites.Fix.SIGN_IN -> "Sign in"
-            Sites.Fix.UPDATE_ENGINE -> "Update engine"
-            Sites.Fix.RETRY -> "Retry"
-            Sites.Fix.NONE -> ""
+        // A stop belongs to him: waiting or running rows carry their own Stop control, so
+        // one download can be stopped without stopping the rest or opening anything else.
+        val stoppable = item.status == Engine.Status.QUEUED || item.status == Engine.Status.WORKING
+        val label = when {
+            stoppable -> "Stop"
+            item.fix == Sites.Fix.SIGN_IN -> "Sign in"
+            item.fix == Sites.Fix.UPDATE_ENGINE -> "Update engine"
+            item.fix == Sites.Fix.RETRY -> "Retry"
+            else -> ""
         }
         action.text = label
         action.visibility = if (label.isEmpty()) View.GONE else View.VISIBLE
-        action.setOnClickListener { onFix(item) }
+        action.setOnClickListener { if (stoppable) onStop(item) else onFix(item) }
     }
 }

@@ -279,6 +279,36 @@ object Engine {
         notifyChange()
     }
 
+    /**
+     * Stop one download, because he asked for that one to stop.
+     *
+     * Nothing else stops: a queued item is simply marked stopped and never started, and a
+     * running one is interrupted through the same cancel flag its transfer already checks.
+     * No timer and no policy ever does this on its own.
+     */
+    fun stop(id: Long): Boolean {
+        var found = false
+        synchronized(lock) {
+            items.firstOrNull { it.id == id }?.let { item ->
+                when (item.status) {
+                    Status.QUEUED -> {
+                        item.status = Status.FAILED
+                        item.detail = "Stopped"
+                        found = true
+                    }
+                    Status.WORKING -> {
+                        Native.cancelRequested = true
+                        item.detail = "Stopping…"
+                        found = true
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        if (found) notifyChange()
+        return found
+    }
+
     /** Queue one failed item again, from its own dialog rather than a bulk button. */
     fun retry(id: Long): Boolean {
         var found = false

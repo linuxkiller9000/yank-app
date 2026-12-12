@@ -217,7 +217,13 @@ class MainActivity : AppCompatActivity() {
         // Newest first: the thing he just started is the thing he needs to see, and a
         // failure at the top is a log he can reach.
         val queue = Engine.snapshot().asReversed()
-        QueueRows.render(queueList, queue, { item -> showItemDetails(item) }, { item -> fixItem(item) })
+        QueueRows.render(
+            queueList,
+            queue,
+            { item -> showItemDetails(item) },
+            { item -> fixItem(item) },
+            { item -> stopItem(item) }
+        )
         val saved = queue.count { it.status == Engine.Status.SAVED }
         val failed = queue.count { it.status == Engine.Status.FAILED }
         itemCount.text = if (queue.size == 1) "1 ITEM" else "${queue.size} ITEMS"
@@ -325,6 +331,15 @@ class MainActivity : AppCompatActivity() {
         val added = Engine.enqueueChoice(link, choice.mode, choice.formatSelector, subtitleMode)
         afterQueueing()
         if (added == 0) toast("That link is already waiting in the queue. Its settings were updated.")
+    }
+
+    /** Stop exactly the row he pressed, and say so on the row. */
+    private fun stopItem(item: Engine.Item) {
+        if (Engine.stop(item.id)) {
+            refresh()
+        } else {
+            toast("That one is not running any more.")
+        }
     }
 
     private fun afterQueueing() {

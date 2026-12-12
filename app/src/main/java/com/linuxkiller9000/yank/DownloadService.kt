@@ -33,7 +33,9 @@ class DownloadService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         Engine.start(this)
         if (!Engine.isBusy() && !Engine.hasQueued()) stopSelf()
-        return START_NOT_STICKY
+        // If Android kills the service it comes back and picks the queue up again, rather
+        // than dropping a half-downloaded file on the floor. It stops when he stops it.
+        return START_STICKY
     }
 
     override fun onDestroy() {
