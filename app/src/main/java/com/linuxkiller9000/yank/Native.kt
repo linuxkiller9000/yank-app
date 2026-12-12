@@ -41,6 +41,11 @@ object Native {
     @Volatile
     var lastWritten: File? = null
 
+    /** What the transfer actually did: every URL, its answer, and the first bytes that came
+     *  back. A failure he cannot send us is the same problem as a silent no-op. */
+    @Volatile
+    var lastTransfer: String = ""
+
     /** The path the router chose for the current link, kept for the row and the log. */
     @Volatile
     var lastRoute: String = ""
@@ -219,6 +224,11 @@ object Native {
         val context = appContext ?: throw NotAvailable("The download backend is not ready yet.")
         var lastPercent = -1
         val ariaReady = Aria2.start(context)
+        val record = StringBuilder()
+        fun note(line: String) {
+            record.append(line).append('\n')
+            lastTransfer = record.toString()
+        }
         var path = if (ariaReady) {
             "via aria2"
         } else {
@@ -317,14 +327,18 @@ object Native {
                 dest.delete()
                 listener.onDetail("$label · that file URL was refused, trying another (${index + 1} of ${urls.size})")
             }
+            note("url: $url")
             if (path.startsWith("via aria2")) {
                 val result = runCatching {
                     Aria2.download(context, url, headers, dest, { p -> report(p.done, p.total, p.speedBps) }, { cancelRequested })
                 }
                 if (result.isSuccess) {
                     lastWritten = dest
+                    note("via aria2: ${dest.length()} bytes")
+                    note(describe(dest))
                     return
                 }
+                note("aria2 failed: ${result.exceptionOrNull()?.message?.take(120) ?: "no reason"}")
                 val failure = result.exceptionOrNull()
                 if (failure is Net.Cancelled) throw failure
                 // aria2 not delivering must never mean no file: finish it the built-in way.
@@ -343,19 +357,56 @@ object Native {
                     cancelled = { cancelRequested }
                 )
                 lastWritten = dest
+                note("via built-in: ${dest.length()} bytes")
+                note(describe(dest))
                 return
             } catch (cancelled: Net.Cancelled) {
                 throw cancelled
             } catch (t: Throwable) {
                 lastFailure = t
+                note("built-in failed: ${t.message?.take(120) ?: t.javaClass.simpleName}")
             }
         }
         val lastHost = runCatching { Links.host(urls.last()) }.getOrNull().orEmpty()
         throw NotAvailable(
             "Every file URL for this link was refused (${urls.size} tried" +
                 (if (lastHost.isNotBlank()) ", last from $lastHost" else "") + "): " +
-                (lastFailure?.message ?: "no reason given")
+                (lastFailure?.message ?: "no reason given"),
+            trail = record.toString().trim()
         )
+    }
+
+    /**
+     * What arrived: the size, the first bytes escaped onto one line, and the content-type
+     * the server would give for them. This is the line that turns "it did not work" into
+     * something that can be fixed.
+     */
+    private fun describe(file: File): String {
+        if (!file.isFile || file.length() <= 0) return "nothing was written"
+        val head = runCatching {
+            file.inputStream().use { stream ->
+                val buffer = ByteArray(200)
+                val read = stream.read(buffer)
+                if (read <= 0) "" else String(buffer, 0, read, Charsets.ISO_8859_1)
+            }
+        }.getOrDefault("")
+        val escaped = head.map { character ->
+            when {
+                character == '\n' -> "\\n"
+                character == '\r' -> "\\r"
+                character == '\t' -> "\\t"
+                character.code in 0x20..0x7E -> character.toString()
+                else -> "\\x%02x".format(character.code)
+            }
+        }.joinToString("")
+        val kind = Media.sniffContainer(
+            file.inputStream().use { stream ->
+                val buffer = ByteArray(16)
+                stream.read(buffer)
+                buffer
+            }
+        ) ?: "unknown"
+        return "first ${head.length} bytes ($kind): ${escaped.take(200)}"
     }
 
     private fun subtitleFile(

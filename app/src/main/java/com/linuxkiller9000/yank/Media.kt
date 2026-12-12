@@ -98,6 +98,19 @@ object Media {
         if (length <= 0L) return "The file is empty."
         return try {
             java.io.RandomAccessFile(file, "r").use { raf ->
+                // Not every file is an MP4. A WebM, an Ogg, an MP3, a FLAC or a transport
+                // stream is perfectly good media and the box walk below would call all of
+                // them "not a media file at all", because their bytes at offset 4 are not
+                // box names. So the container is named from its own signature first, and
+                // only an MP4 gets walked.
+                val head = ByteArray(16)
+                val read = raf.read(head)
+                if (read < 12) return "The file is only $read bytes, which is not a media file."
+                when (val container = sniffContainer(head)) {
+                    "mp4" -> Unit
+                    null -> return "The download is not a media file at all (it starts with \"${printableHead(head)}\")."
+                    else -> return null
+                }
                 var offset = 0L
                 var boxes = 0
                 while (offset + 8 <= length) {
@@ -106,7 +119,7 @@ object Media {
                     raf.readFully(header)
                     val type = String(header, 4, 4, Charsets.ISO_8859_1)
                     if (type.any { it.code < 0x20 || it.code > 0x7E }) {
-                        return "The download is not a media file at all (it starts with \"${type.take(4)}\")."
+                        return "The file looks like an MP4 but its structure breaks at byte $offset."
                     }
                     var size = ((header[0].toLong() and 0xFF) shl 24) or
                         ((header[1].toLong() and 0xFF) shl 16) or
@@ -136,6 +149,33 @@ object Media {
         } catch (t: Throwable) {
             "The file could not be read back: ${t.message ?: "unknown error"}."
         }
+    }
+
+    /**
+     * What the first bytes say the file is. This exists so a container this phone can play
+     * is never reported as "not a media file" just because it is not an MP4.
+     */
+    internal fun sniffContainer(head: ByteArray): String? {
+        if (head.size < 12) return null
+        fun byte(at: Int) = head[at].toInt() and 0xFF
+        fun text(at: Int, len: Int) = String(head, at, len, Charsets.ISO_8859_1)
+        return when {
+            text(4, 4) == "ftyp" -> "mp4"
+            byte(0) == 0x1A && byte(1) == 0x45 && byte(2) == 0xDF && byte(3) == 0xA3 -> "webm"
+            text(0, 4) == "OggS" -> "ogg"
+            text(0, 4) == "fLaC" -> "flac"
+            text(0, 4) == "RIFF" -> "riff"
+            text(0, 3) == "ID3" -> "mp3"
+            byte(0) == 0xFF && (byte(1) and 0xE0) == 0xE0 -> "mp3"
+            byte(0) == 0x47 -> "ts"
+            else -> null
+        }
+    }
+
+    /** The first bytes as text, so the message says what actually arrived. */
+    internal fun printableHead(head: ByteArray): String {
+        val text = String(head, 0, minOf(8, head.size), Charsets.ISO_8859_1)
+        return text.map { if (it.code in 0x20..0x7E) it else '.' }.joinToString("")
     }
 
     fun inspect(file: File, wantVideo: Boolean): Inspection {

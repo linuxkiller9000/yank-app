@@ -501,17 +501,51 @@ object Engine {
             }
             return
         }
-        val inspection = Media.inspect(produced, item.mode == Mode.VIDEO)
+        // A WebM is what some sources hand out when nothing else is left, and MP4 is what
+        // he asked for, so it is converted here, before anything reaches the gallery. If
+        // the conversion fails he gets the reason, not a file his player will not open.
+        val finished = if (produced.name.endsWith(".webm", ignoreCase = true)) {
+            update(item) { it.detail = "Converting to MP4…" }
+            val converted = runCatching {
+                if (item.mode == Mode.VIDEO) {
+                    Transcode.webmToMp4(produced, tmp) { percent, message ->
+                        update(item) { it.detail = "$message $percent%" }
+                    }
+                } else {
+                    Transcode.webmToM4a(produced, tmp) { percent, message ->
+                        update(item) { it.detail = "$message $percent%" }
+                    }
+                }
+            }
+            converted.getOrElse { failure ->
+                produced.delete()
+                update(item) {
+                    it.status = Status.FAILED
+                    it.detail = ("The download arrived as WebM and could not be converted: " +
+                        (failure.message ?: "no reason given")).take(140)
+                    it.log = "conversion failed: ${failure.message ?: failure.javaClass.simpleName}"
+                }
+                return
+            }
+        } else {
+            produced
+        }
+
+        val inspection = Media.inspect(finished, item.mode == Mode.VIDEO)
         if (!inspection.ok) {
-            produced.delete()
+            finished.delete()
+            if (finished != produced) produced.delete()
             update(item) {
                 it.status = Status.FAILED
                 it.detail = inspection.reason
+                // The transfer record is the evidence: which URL, what came back, and the
+                // first bytes of it, so a failure like this can be reported, not described.
+                it.log = Native.lastTransfer
             }
             return
         }
 
-        val uri = Media.publish(context, produced, item.mode == Mode.VIDEO, prefs.folderFor(item.mode))
+        val uri = Media.publish(context, finished, item.mode == Mode.VIDEO, prefs.folderFor(item.mode))
         if (uri == null) {
             update(item) {
                 it.status = Status.FAILED
@@ -526,15 +560,15 @@ object Engine {
 
         prefs.addHistory(
             HistoryEntry(
-                title = item.title.ifBlank { produced.nameWithoutExtension },
+                title = item.title.ifBlank { finished.nameWithoutExtension },
                 uri = uri.toString(),
-                mime = Media.mimeFor(produced.name),
+                mime = Media.mimeFor(finished.name),
                 whenText = SimpleDateFormat("d MMM \u00b7 HH:mm", Locale.getDefault()).format(Date()),
-                sizeText = Media.humanSize(produced.length()),
+                sizeText = Media.humanSize(finished.length()),
                 video = item.mode == Mode.VIDEO,
                 detail = item.detail,
                 log = buildString {
-                    append(item.title.ifBlank { produced.nameWithoutExtension })
+                    append(item.title.ifBlank { finished.nameWithoutExtension })
                     append("\n").append(item.url)
                     append("\n").append(if (item.mode == Mode.VIDEO) "video" else "audio")
                     if (item.formatSelector != null) append(" · ").append(item.formatSelector)
@@ -545,7 +579,8 @@ object Engine {
                 }
             )
         )
-        produced.delete()
+        if (finished != produced) produced.delete()
+        finished.delete()
         update(item) {
             it.status = Status.SAVED
             it.progress = 100

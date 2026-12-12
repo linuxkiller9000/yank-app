@@ -149,29 +149,65 @@ class CaptureActivity : Activity() {
             webView.postDelayed({ finish() }, 1200)
             return
         }
-        val named = File(file.parentFile, file.name)
+        if (container != "webm") {
+            publish(file)
+            return
+        }
+        // This phone would only record WebM, and an MP4 is what he asked for, so the
+        // conversion happens now, before anything is published. If it fails, he gets the
+        // reason rather than a file his gallery will not open.
+        stopButton.isEnabled = false
+        status.text = "Converting to MP4…"
+        Thread {
+            val converted = runCatching {
+                if (videoJob) Transcode.webmToMp4(file, cacheDir) { percent, message ->
+                    runOnUiThread { status.text = "$message $percent%" }
+                } else {
+                    Transcode.webmToM4a(file, cacheDir) { percent, message ->
+                        runOnUiThread { status.text = "$message $percent%" }
+                    }
+                }
+            }
+            runOnUiThread {
+                converted.onSuccess { publish(it, convertedFrom = "webm") }
+                converted.onFailure { failure ->
+                    status.text = "Recorded it, but it could not be converted to MP4: " +
+                        (failure.message ?: "no reason given")
+                    stopButton.text = "Close"
+                    stopButton.isEnabled = true
+                    stopButton.setOnClickListener { finish() }
+                }
+            }
+        }.start()
+    }
+
+    private fun publish(file: File, convertedFrom: String? = null) {
         val prefs = Prefs(this)
         val folder = prefs.folderFor(if (videoJob) Engine.Mode.VIDEO else Engine.Mode.AUDIO)
-        val uri = Media.publish(this, named, videoJob, folder)
-        if (uri != null) {
+        val uri = Media.publish(this, file, videoJob, folder)
+        if (uri == null) {
+            status.text = "Captured ${Media.humanSize(file.length())}, but it could not be added to your library."
+        } else {
+            val what = file.name.substringAfterLast('.', "mp4").uppercase()
+            val note = if (convertedFrom != null) {
+                "recorded as ${convertedFrom.uppercase()}, converted to $what"
+            } else {
+                "recorded as $what"
+            }
+            status.text = "Saved the capture as $what. It is a recording of the page playing, not the original file."
             prefs.addHistory(
                 HistoryEntry(
                     title = "Capture of ${Links.host(link).ifBlank { "a link" }}",
                     uri = uri.toString(),
-                    mime = Media.mimeFor(named.name),
+                    mime = Media.mimeFor(file.name),
                     whenText = java.text.SimpleDateFormat("d MMM \u00b7 HH:mm", java.util.Locale.getDefault())
                         .format(java.util.Date()),
-                    sizeText = Media.humanSize(named.length()),
+                    sizeText = Media.humanSize(file.length()),
                     video = videoJob,
-                    detail = "recorded from the page as ${container.uppercase()}, a capture not the original",
-                    log = "capture of $link\nas ${container.uppercase()}\n${Media.humanSize(named.length())}\n$uri"
+                    detail = "$note, a capture not the original",
+                    log = "capture of $link\n$note\n${Media.humanSize(file.length())}\n$uri"
                 )
             )
-        }
-        status.text = if (uri != null) {
-            "Saved the capture as ${container.uppercase()}. It is a recording of the page playing, not the original file."
-        } else {
-            "Captured ${Media.humanSize(named.length())}, but it could not be added to your library."
         }
         stopButton.text = "Close"
         stopButton.isEnabled = true
