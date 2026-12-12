@@ -36,6 +36,11 @@ object Native {
     @Volatile
     var lastPath: String = ""
 
+    /** The file a transfer actually produced. It is not always the name it was given:
+     *  a stream that could not be rewritten is kept under the extension its bytes have. */
+    @Volatile
+    var lastWritten: File? = null
+
     /** The path the router chose for the current link, kept for the row and the log. */
     @Volatile
     var lastRoute: String = ""
@@ -148,8 +153,9 @@ object Native {
         if (!wantVideo) {
             val audio = plan.audio ?: throw NotAvailable("This link has no audio stream Yank can fetch.")
             val out = File(tmp, "$name.${audio.ext}")
+            lastWritten = null
             transfer(audio, withStreamHeaders(headers, audio), out, listener, "Downloading", from = 0, to = 99)
-            return Result(out, false)
+            return Result(lastWritten ?: out, false)
         }
 
         val video = plan.video ?: throw NotAvailable("This link has no video stream Yank can fetch.")
@@ -267,7 +273,33 @@ object Native {
                     }
                 )
                 listener.onDetail("Finishing the audio file…")
-                Muxer.remux(pieces, dest)
+                val rewritten = runCatching { Muxer.remux(pieces, dest) }
+                if (rewritten.isSuccess) {
+                    lastWritten = dest
+                    return
+                }
+                // The join is not the download. If the pieces are already a container this
+                // phone can open, keep them and say plainly what they are; throwing away a
+                // finished download because a rewrite failed is worse than an odd extension.
+                val ext = Media.audioExtOf(pieces)
+                if (ext == null || ext == "ts") {
+                    throw NotAvailable(
+                        "That stream downloaded, but it could not be turned into a file this phone plays" +
+                            (if (ext != null) " (it came as $ext)" else "") + "."
+                    )
+                }
+                val kept = File(dest.parentFile, dest.nameWithoutExtension + "." + ext)
+                pieces.copyTo(kept, overwrite = true)
+                lastWritten = kept
+                val spoken = when (ext) {
+                    "webm" -> "Opus"
+                    "ogg" -> "Ogg"
+                    "mp3" -> "MP3"
+                    "m4a" -> "AAC"
+                    else -> ext.uppercase()
+                }
+                listener.onDetail("Saved as $spoken. This player may not play it.")
+                return
             } finally {
                 pieces.delete()
             }
@@ -289,7 +321,10 @@ object Native {
                 val result = runCatching {
                     Aria2.download(context, url, headers, dest, { p -> report(p.done, p.total, p.speedBps) }, { cancelRequested })
                 }
-                if (result.isSuccess) return
+                if (result.isSuccess) {
+                    lastWritten = dest
+                    return
+                }
                 val failure = result.exceptionOrNull()
                 if (failure is Net.Cancelled) throw failure
                 // aria2 not delivering must never mean no file: finish it the built-in way.
@@ -307,6 +342,7 @@ object Native {
                     onProgress = { progress -> report(progress.done, progress.total, progress.speedBps) },
                     cancelled = { cancelRequested }
                 )
+                lastWritten = dest
                 return
             } catch (cancelled: Net.Cancelled) {
                 throw cancelled

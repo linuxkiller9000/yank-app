@@ -273,6 +273,28 @@ object Media {
         return uri
     }
 
+    /**
+     * What a file actually is, from its first bytes, for the case where a rewrite failed
+     * and the download itself is all we have. Null when it is a container this phone has
+     * no business saving under a name it will not open.
+     */
+    fun audioExtOf(file: File): String? = runCatching {
+        file.inputStream().use { stream ->
+            val head = ByteArray(16)
+            val read = stream.read(head)
+            if (read < 12) return null
+            when {
+                String(head, 4, 4, Charsets.ISO_8859_1) == "ftyp" -> "m4a"
+                head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte() -> "mp3"
+                head[0] == 0xFF.toByte() && (head[1].toInt() and 0xE0) == 0xE0 -> "mp3"
+                String(head, 0, 4, Charsets.ISO_8859_1) == "OggS" -> "ogg"
+                head[0] == 0x1A.toByte() && head[1] == 0x45.toByte() && head[2] == 0xDF.toByte() && head[3] == 0xA3.toByte() -> "webm"
+                head[0] == 0x47.toByte() -> "ts"
+                else -> null
+            }
+        }
+    }.getOrNull()
+
     fun mimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "mp3" -> "audio/mpeg"
         "m4a" -> "audio/mp4"

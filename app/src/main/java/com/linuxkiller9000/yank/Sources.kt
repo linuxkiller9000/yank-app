@@ -561,17 +561,22 @@ object Sources {
         return out
     }
 
-    private fun bestAudioFor(info: MediaInfo): MediaStream? {
+    internal fun bestAudioFor(info: MediaInfo): MediaStream? {
         val all = info.audio()
         // No separate audio stream means no audio row. Offering the muxed video as
         // "Audio only" would download the whole video under an audio label.
         if (all.isEmpty()) return null
+        // A plain file beats a playlist. An audio-only download should never need a
+        // rewrite, and a playlist has to be joined before it is a file at all, which is
+        // where a phone that cannot hold that codec fails after a full download.
+        val plain = all.filter { !it.hls }
+        val pool = plain.ifEmpty { all }
         // m4a first: it is the one that can be joined to a video without a re-encode.
-        val aac = all.filter { it.isAac }.maxByOrNull { it.bitrateKbps }
+        val aac = pool.filter { it.isAac }.maxByOrNull { it.bitrateKbps }
         if (aac != null) return aac
-        val mp3 = all.filter { it.ext == "mp3" }.maxByOrNull { it.bitrateKbps }
+        val mp3 = pool.filter { it.ext == "mp3" }.maxByOrNull { it.bitrateKbps }
         if (mp3 != null) return mp3
-        return all.maxByOrNull { it.bitrateKbps }
+        return pool.maxByOrNull { it.bitrateKbps }
     }
 
     fun pick(info: MediaInfo, selector: String?, wantVideo: Boolean, capHeight: Int): Plan {
