@@ -433,7 +433,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage(body)
             .setPositiveButton(if (retryable) "Retry" else "Close", null)
             .setNeutralButton("Copy log", null)
-            .setNegativeButton(if (retryable) "Close" else null, null)
+            .setNegativeButton(if (retryable) "Capture" else null, null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
@@ -450,6 +450,12 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         toast("That one is not failed any more.")
                     }
+                }
+                // The last route, offered only where everything else already failed, and
+                // never started without him saying yes to the time it will take.
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                    dialog.dismiss()
+                    startActivity(CaptureActivity.intent(this, item.url, item.mode == Engine.Mode.VIDEO))
                 }
             }
         }
