@@ -7,7 +7,10 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
-class HistoryAdapter(private val onOpen: (HistoryEntry) -> Unit) :
+class HistoryAdapter(
+    private val onOpen: (HistoryEntry) -> Unit,
+    private val onLog: (HistoryEntry) -> Unit = {}
+) :
     RecyclerView.Adapter<HistoryAdapter.Holder>() {
 
     private var items: List<HistoryEntry> = emptyList()
@@ -40,5 +43,11 @@ class HistoryAdapter(private val onOpen: (HistoryEntry) -> Unit) :
             .joinToString("  ·  ")
         holder.open.setOnClickListener { onOpen(entry) }
         holder.itemView.setOnClickListener { onOpen(entry) }
+        // A finished download that came out wrong is the case where the evidence
+        // matters most, so the log is reachable from a saved row, not only a failed one.
+        holder.itemView.setOnLongClickListener {
+            onLog(entry)
+            true
+        }
     }
 }

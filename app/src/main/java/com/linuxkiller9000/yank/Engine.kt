@@ -239,15 +239,16 @@ object Engine {
 
     fun enqueueChoice(url: String, mode: Mode, formatSelector: String?, subtitles: String? = null): Int {
         synchronized(lock) {
-            val existing = items.firstOrNull { it.url == url }
+            // Only an item that is still waiting or running is updated in place. Anything
+            // already finished is a new download: pasting the same link again with a
+            // different format has to do something, and doing nothing silently is the
+            // worst possible answer.
+            val existing = items.firstOrNull {
+                it.url == url && (it.status == Status.QUEUED || it.status == Status.WORKING)
+            }
             if (existing != null) {
                 existing.formatSelector = formatSelector
                 if (subtitles != null) existing.subtitles = subtitles
-                if (existing.status == Status.FAILED) {
-                    existing.status = Status.QUEUED
-                    existing.progress = 0
-                    existing.detail = "Queued again"
-                }
                 notifyChange()
                 return 0
             }
@@ -500,7 +501,18 @@ object Engine {
                 mime = Media.mimeFor(produced.name),
                 whenText = SimpleDateFormat("d MMM \u00b7 HH:mm", Locale.getDefault()).format(Date()),
                 sizeText = Media.humanSize(produced.length()),
-                video = item.mode == Mode.VIDEO
+                video = item.mode == Mode.VIDEO,
+                detail = item.detail,
+                log = buildString {
+                    append(item.title.ifBlank { produced.nameWithoutExtension })
+                    append("\n").append(item.url)
+                    append("\n").append(if (item.mode == Mode.VIDEO) "video" else "audio")
+                    if (item.formatSelector != null) append(" · ").append(item.formatSelector)
+                    if (item.subtitles != null) append(" · subtitles ").append(item.subtitles)
+                    append("\n").append(item.detail)
+                    if (item.log.isNotBlank()) append("\n").append(item.log)
+                    append("\n").append(uri)
+                }
             )
         )
         produced.delete()

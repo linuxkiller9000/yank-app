@@ -748,7 +748,7 @@ object Sources {
             val results = try {
                 searchSource(source, query)
             } catch (t: Throwable) {
-                trace.append(shortName(source)).append(" ").append(t.message?.take(18) ?: "failed").append(", ")
+                trace.append(shortName(source)).append(" ").append(t.message?.take(90) ?: "failed").append(", ")
                 continue
             }
             val scored = results.map { (url, name, uploader) ->

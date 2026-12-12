@@ -35,7 +35,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private val queueAdapter = QueueAdapter()
-    private val historyAdapter = HistoryAdapter { openEntry(it) }
+    private val historyAdapter = HistoryAdapter({ openEntry(it) }, { copyHistory(it) })
 
     private var pendingClipboard: String? = null
 
@@ -310,8 +310,8 @@ class MainActivity : AppCompatActivity() {
                         .show()
                     return@runOnUiThread
                 }
-                FormatSheet.show(this, "What do you want from this link?", choices) { picked ->
-                    queueChoice(link, picked)
+                FormatSheet.show(this, "What do you want from this link?", choices) { picked, subtitles ->
+                    queueChoice(link, picked, subtitles)
                 }
             }
         }.start()
@@ -322,35 +322,13 @@ class MainActivity : AppCompatActivity() {
         afterQueueing()
     }
 
-    private fun queueChoice(link: String, choice: Engine.Choice) {
-        if (choice.mode != Engine.Mode.VIDEO) {
-            Engine.enqueueChoice(link, choice.mode, choice.formatSelector)
-            afterQueueing()
-            return
-        }
-        // Subtitles are asked for once per video, next to the format, because
-        // whether you want them depends on the video, not on a global setting.
-        val options = arrayOf("No subtitles", "English subtitles", "All subtitle languages")
-        val current = when (prefs.subtitles) {
-            "english" -> 1
-            "all" -> 2
-            else -> 0
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Subtitles?")
-            .setSingleChoiceItems(options, current) { dialog, which ->
-                val value = when (which) {
-                    1 -> "english"
-                    2 -> "all"
-                    else -> "off"
-                }
-                prefs.subtitles = value
-                dialog.dismiss()
-                Engine.enqueueChoice(link, choice.mode, choice.formatSelector, value)
-                afterQueueing()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+    private fun queueChoice(link: String, choice: Engine.Choice, subtitles: Boolean = false) {
+        // The switch in the format sheet is the whole decision. Nothing is asked twice,
+        // and nothing turns subtitles on because a setting somewhere else was left on.
+        val subtitleMode = if (subtitles && choice.mode == Engine.Mode.VIDEO) "english" else "off"
+        val added = Engine.enqueueChoice(link, choice.mode, choice.formatSelector, subtitleMode)
+        afterQueueing()
+        if (added == 0) toast("That link is already waiting in the queue. Its settings were updated.")
     }
 
     private fun afterQueueing() {
@@ -1037,6 +1015,24 @@ class MainActivity : AppCompatActivity() {
         )
         UpdateBus.file = file
         UpdateBus.publish(UpdateBus.State.READY, "Ready to install.", 100, file.length(), file.length())
+    }
+
+    /**
+     * The whole story of one saved file, on the clipboard. A row that saved fine can
+     * still be wrong, and without this the only thing he can send is "it is broken".
+     */
+    private fun copyHistory(entry: HistoryEntry) {
+        val body = buildString {
+            append(entry.title).append('\n')
+            append("saved ").append(entry.whenText).append(" · ").append(entry.sizeText)
+            append('\n').append(entry.mime)
+            if (entry.detail.isNotBlank()) append('\n').append(entry.detail)
+            if (entry.log.isNotBlank()) append('\n').append(entry.log)
+            append('\n').append(entry.uri)
+        }
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Yank log", body))
+        toast("Details copied.")
     }
 
     private fun openEntry(entry: HistoryEntry) {

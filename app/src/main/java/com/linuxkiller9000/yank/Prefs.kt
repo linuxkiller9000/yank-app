@@ -107,7 +107,9 @@ class Prefs(context: Context) {
                         mime = o.optString("mime"),
                         whenText = o.optString("when"),
                         sizeText = o.optString("size"),
-                        video = o.optBoolean("video")
+                        video = o.optBoolean("video"),
+                        detail = o.optString("detail"),
+                        log = o.optString("log")
                     )
                 )
             }
@@ -129,6 +131,8 @@ class Prefs(context: Context) {
                     put("when", it.whenText)
                     put("size", it.sizeText)
                     put("video", it.video)
+                    put("detail", it.detail)
+                    put("log", it.log)
                 }
             )
         }
@@ -144,5 +148,9 @@ data class HistoryEntry(
     val mime: String,
     val whenText: String,
     val sizeText: String,
-    val video: Boolean
+    val video: Boolean,
+    /** How it was fetched, and anything the run had to say. Kept so a download that
+     *  came out wrong can be reported after the fact, not only a failed one. */
+    val detail: String = "",
+    val log: String = ""
 )

@@ -28,9 +28,12 @@ object FormatSheet {
         activity: Activity,
         title: String,
         choices: List<Engine.Choice>,
-        onPick: (Engine.Choice) -> Unit
+        onPick: (Engine.Choice, Boolean) -> Unit
     ) {
         val sheet = Dialog(activity)
+        // Subtitles are a per-download switch, off unless he turns it on, and they sit
+        // here next to the format because whether he wants them depends on the video.
+        var subtitlesOn = false
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(activity, 20), dp(activity, 8), dp(activity, 20), dp(activity, 20))
@@ -39,13 +42,16 @@ object FormatSheet {
 
         content.addView(heading(activity, title))
         content.addView(subheading(activity, "Choose what to save. Suggested is the best one that fits a phone."))
+        if (choices.any { it.mode == Engine.Mode.VIDEO }) {
+            content.addView(subtitleSwitch(activity) { on -> subtitlesOn = on })
+        }
 
         val suggested = choices.firstOrNull { it.suggested }
         if (suggested != null) {
             content.addView(label(activity, "Suggested"))
             content.addView(row(activity, suggested, isSuggested = true) {
                 sheet.dismiss()
-                onPick(suggested)
+                onPick(suggested, subtitlesOn)
             })
         }
 
@@ -55,14 +61,14 @@ object FormatSheet {
             content.addView(label(activity, "Video"))
             videos.forEach { choice -> content.addView(row(activity, choice, false) {
                 sheet.dismiss()
-                onPick(choice)
+                onPick(choice, subtitlesOn)
             }) }
         }
         if (audios.isNotEmpty()) {
             content.addView(label(activity, "Audio"))
             audios.forEach { choice -> content.addView(row(activity, choice, false) {
                 sheet.dismiss()
-                onPick(choice)
+                onPick(choice, subtitlesOn)
             }) }
         }
 
@@ -134,6 +140,46 @@ object FormatSheet {
         setTextColor(color(context, R.color.text_secondary))
         setPadding(0, dp(context, 12), 0, dp(context, 6))
     }
+
+    /**
+     * The subtitle switch. Off when the sheet opens, every time: subtitles are a choice
+     * about this download, never something that happens because a setting was left on.
+     */
+    private fun subtitleSwitch(context: Context, onChange: (Boolean) -> Unit): View =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(context, 14), dp(context, 10), dp(context, 14), dp(context, 10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(context, 14).toFloat()
+                setColor(color(context, R.color.field))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(context, 8) }
+            val box = android.widget.CheckBox(context).apply {
+                isChecked = false
+                setOnCheckedChangeListener { _, checked -> onChange(checked) }
+            }
+            addView(box)
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(context).apply {
+                    text = "Subtitles"
+                    textSize = 15f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(color(context, R.color.text_primary))
+                })
+                addView(TextView(context).apply {
+                    text = "Off. Turn on to save English subtitles beside the video."
+                    textSize = 12f
+                    setTextColor(color(context, R.color.text_secondary))
+                    setPadding(0, dp(context, 2), 0, 0)
+                })
+            })
+        }
 
     /** One format: the resolution or kind on the left, the facts and the size on the right. */
     private fun row(

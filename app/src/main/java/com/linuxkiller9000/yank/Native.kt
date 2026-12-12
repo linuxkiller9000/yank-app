@@ -169,11 +169,21 @@ object Native {
         audioFile.delete()
 
         val sidecars = mutableListOf<File>()
-        val subtitleMode = subtitles ?: prefs.subtitles
+        val subtitleMode = subtitles ?: "off"
         if (subtitleMode != "off") {
-            runCatching {
-                subtitleFile(info, subtitleMode, headers, tmp, name)?.let { sidecars.add(it) }
-            }
+            // A subtitle that will not come cannot take the download with it, and it
+            // cannot hang it either: the fetch gets its own thread and a time limit.
+            // Whatever happens, the video is already written and is what he asked for.
+            val fetched = runCatching {
+                val box = arrayOfNulls<File>(1)
+                val worker = Thread { box[0] = subtitleFile(info, subtitleMode, headers, tmp, name) }
+                worker.isDaemon = true
+                worker.start()
+                worker.join(20_000)
+                if (worker.isAlive) null else box[0]
+            }.getOrNull()
+            if (fetched != null) sidecars.add(fetched)
+            else listener.onDetail("Subtitles did not come through. The video is saved.")
         }
         listener.onProgress(99)
         return Result(out, true, sidecars)
