@@ -4,6 +4,21 @@ Audio and video from one link: mp3, m4a, opus or flac at the quality you pick, o
 
 Built on yt-dlp through youtubedl-android, so it downloads the same way yank's desktop app does.
 
+## Disclaimer
+
+The app shows this once, at first launch, and it must be confirmed before anything is downloaded.
+His words, exactly as written, and the English under them:
+
+<div dir="rtl" lang="ar">
+
+> تبرئة ذمة، انت تتحمل مسؤلية ما تحمل عن طريق البرنامج و انا ابرئ نفسي امام الله من اي موسيقى او اي شيء يتم تحميلة عن طريق هذا التطبيق
+
+</div>
+
+<sub>Translation, in the same order and the same two halves:</sub>
+
+> A disclaimer of liability: you bear the responsibility for what you obtain through the program, and I absolve myself before God of any music or anything else downloaded through this application.
+
 ## What it looks like
 
 <img src="docs/screenshots/queue-light.png" width="250" alt="Queue in the light theme"> <img src="docs/screenshots/queue-dark.png" width="250" alt="Queue in the dark theme"> <img src="docs/screenshots/settings-dark.png" width="250" alt="Preferences">
