@@ -17,7 +17,7 @@ His words, exactly as written, and the English under them:
 
 <sub>Translation, in the same order and the same two halves:</sub>
 
-> A disclaimer of liability: you bear the responsibility for what you obtain through the program, and I absolve myself before God of any music or anything else downloaded through this application.
+> A disclaimer of liability: you bear witness that you will bear responsibility for what you download through this application, and the maker absolves himself before God of any music or anything that angers God, and I ask you not to use the application in what does not please God.
 
 ## What it looks like
 
