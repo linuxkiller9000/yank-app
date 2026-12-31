@@ -6,13 +6,21 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * The embed page is where a signed-out request still finds a post, and it does not put
  * the post in the document as plain JSON: it puts it inside one JSON string, so every
  * quote in it is escaped. These are the shapes taken off the live page for the reel he
  * reported (DhbvqDLRok-) and for a carousel, cut down to the part that decides.
+ *
+ * Robolectric, because the parse is org.json and the plain android.jar in a host test
+ * is a stub that throws instead of parsing.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
 class InstagramEmbedTest {
 
     private val code = "Detn5t1oZio"
