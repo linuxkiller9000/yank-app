@@ -11,8 +11,8 @@ android {
         applicationId = "com.linuxkiller9000.yank"
         minSdk = 29
         targetSdk = 34
-        versionCode = 48
-        versionName = "0.5.26"
+        versionCode = 79
+        versionName = "0.5.57"
     }
 
     splits {
@@ -52,6 +52,16 @@ android {
             if (!store.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }
+        }
+        // The alpha channel: its own package, so it installs beside the snapshot app
+        // instead of replacing it, and its own key, because the key that signed the
+        // first alpha builds was lost with the box that generated it.
+        create("alpha") {
+            initWith(getByName("release"))
+            isMinifyEnabled = false
+            applicationIdSuffix = ".alpha"
+            versionNameSuffix = "-alpha.1"
+            matchingFallbacks += listOf("release")
         }
         create("snapshot") {
             initWith(getByName("release"))
