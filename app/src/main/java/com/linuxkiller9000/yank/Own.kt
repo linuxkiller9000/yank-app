@@ -2,6 +2,7 @@ package com.linuxkiller9000.yank
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 
 /**
  * The sites NewPipe Extractor does not cover. Each one is a small reader of the
@@ -270,22 +271,31 @@ object Own {
         // A public post is reachable with no session at all if the request looks like the
         // web app: the app id header and the browser's own fetch headers. The JSON paths
         // come first because a login interstitial is an HTML page, never JSON.
-        // The page is the richest document and carries the post for a public link, so it
-        // goes first; the embed is the second copy. The JSON endpoint and the media API
-        // are last: one is gone and the other wants a session, and neither should cost
-        // him time before the two that work.
+        // The embed goes first now. A signed-out request for the post's own page comes
+        // back as the application shell: 470 KB, no post in it, no og:image, nothing.
+        // The embed page is the one Instagram still builds around the post, and it
+        // carries the post's own JSON inside a contextJSON string. The page is kept as
+        // a fallback in case that flips back; the JSON endpoint and the media API stay
+        // last, because one is gone and the other wants a session.
+        var embed: Net.Reply? = null
+        if (code.isNotBlank()) {
+            embed = runCatching {
+                Net.get("https://www.instagram.com/p/$code/embed/captioned/", webHeaders(link), 20000)
+            }.getOrNull()
+            take("embed", embed)
+        }
+        if (streams.isEmpty() && code.isNotBlank()) {
+            take(
+                "embed (plain)",
+                runCatching {
+                    Net.get("https://www.instagram.com/p/$code/embed/", webHeaders(link), 20000)
+                }.getOrNull()
+            )
+        }
         val page = runCatching {
             Net.get(if (code.isNotBlank()) "https://www.instagram.com/p/$code/" else link, webHeaders(link), 25000)
         }.getOrNull()
         take("page", page)
-        if (streams.isEmpty() && code.isNotBlank()) {
-            take(
-                "embed",
-                runCatching {
-                    Net.get("https://www.instagram.com/p/$code/embed/captioned/", webHeaders(link), 20000)
-                }.getOrNull()
-            )
-        }
         if (streams.isEmpty() && code.isNotBlank()) {
             take(
                 "json __a=1",
@@ -313,7 +323,10 @@ object Own {
         // attempt failed.
         val stillLink = instagramStillLink(link)
         if (streams.isEmpty() && stillLink) {
-            val picture = instagramStill(html)
+            // The embed's own JSON says whether the post is a video, which the page no
+            // longer can. A poster frame saved as the post is worse than a failure, so
+            // the picture is only taken when the post itself says it is not a video.
+            val picture = instagramEmbedStill(embed?.body.orEmpty()) ?: instagramStill(html)
             if (picture != null) {
                 return MediaInfo(
                     title = title,
@@ -439,6 +452,19 @@ object Own {
      */
     internal fun instagramMediaUrl(body: String, code: String): String? {
         if (body.isBlank()) return null
+        // The embed's own JSON first: a real parse of the post beats a pattern over the
+        // document, and it is the only route that works for a signed-out request today.
+        instagramContextPost(body)?.let { post ->
+            post.optString("video_url").takeIf { it.startsWith("http") }?.let { return it }
+            val versions = post.optJSONArray("video_versions")
+            if (versions != null) {
+                // Highest last, so the biggest copy is taken when Instagram lists several.
+                for (index in versions.length() - 1 downTo 0) {
+                    val url = versions.optJSONObject(index)?.optString("url").orEmpty()
+                    if (url.startsWith("http")) return url
+                }
+            }
+        }
         val patterns = listOf(
             """"video_url":"(.*?)"""",
             """"video_versions":\[\{"type":\d+,"url":"(.*?)"""",
@@ -464,10 +490,79 @@ object Own {
     /** True when a page carries the post itself, judged by what is in it, not by words. */
     internal fun instagramHasPost(body: String, code: String): Boolean {
         if (body.isBlank()) return false
+        if (instagramContextPost(body) != null) return true
         if (instagramMediaUrl(body, code) != null) return true
         val hasPayload = body.contains("shortcode_media") || body.contains("_sharedData") ||
             body.contains("xdt_api__v1__media") || body.contains("\"graphql\"")
         return hasPayload && body.contains(code)
+    }
+
+    /**
+     * The post's own JSON out of the embed page's contextJSON string.
+     *
+     * The embed does not put the post in the document as plain JSON. It puts it in one
+     * string, so every quote inside is escaped: the key arrives as \"video_url\" and the
+     * file as https:\\/\\/scontent... A search for "video_url" over the raw page finds
+     * nothing, which is exactly how a page carrying the post was being read as one that
+     * carried nothing. This unescapes the string first and then parses it, so the answer
+     * comes from the post's structure rather than from the shape of its escaping.
+     */
+    internal fun instagramContextPost(body: String): JSONObject? {
+        if (body.isBlank()) return null
+        val marker = "\"contextJSON\":\""
+        var from = 0
+        while (true) {
+            val at = body.indexOf(marker, from)
+            if (at < 0) return null
+            val start = at + marker.length
+            val end = endOfEscapedString(body, start)
+            if (end < 0) return null
+            val inner = runCatching {
+                JSONTokener("\"" + body.substring(start, end) + "\"").nextValue() as String
+            }.getOrNull()
+            val post = inner?.let {
+                runCatching {
+                    JSONObject(it).optJSONObject("gql_data")?.optJSONObject("shortcode_media")
+                }.getOrNull()
+            }
+            if (post != null) return post
+            from = end
+        }
+    }
+
+    /** Where a JSON string ends, counting a backslash as escaping the next character. */
+    private fun endOfEscapedString(body: String, start: Int): Int {
+        var index = start
+        while (index < body.length) {
+            when (body[index]) {
+                '\\' -> index += 2
+                '"' -> return index
+                else -> index++
+            }
+        }
+        return -1
+    }
+
+    /**
+     * A still post's picture, from the embed's own JSON, and only when that JSON says the
+     * post is not a video and none of its children is one. A carousel whose cover is a
+     * poster frame is a video post wearing a photo's clothes.
+     */
+    internal fun instagramEmbedStill(body: String): String? {
+        val post = instagramContextPost(body) ?: return null
+        if (post.optBoolean("is_video", false)) return null
+        val type = post.optString("__typename")
+        if (type.endsWith("GraphVideo")) return null
+        val children = post.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges")
+        if (children != null) {
+            for (i in 0 until children.length()) {
+                val node = children.optJSONObject(i)?.optJSONObject("node") ?: continue
+                if (node.optBoolean("is_video", false)) return null
+                if (node.optString("__typename").endsWith("GraphVideo")) return null
+            }
+        }
+        val picture = post.optString("display_url")
+        return if (picture.startsWith("http")) picture else null
     }
 
     /** The first media URL in a JSON body, whichever shape Instagram used. */
